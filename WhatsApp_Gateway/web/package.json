@@ -1,0 +1,23 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tailwindcss -i resources/css/app.css -o ../engine/public/gateway.css --minify && php artisan gateway:render",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "axios": "^1.7.4",
+    "concurrently": "^9.0.1",
+    "laravel-vite-plugin": "^1.2.0",
+    "tailwindcss": "^4.0.0",
+    "vite": "^6.0.11"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@tailwindcss/cli": "^4.3.5",
+    "lucide-static": "^1.98.0"
+  },
+  "name": "whatsapp-gateway-panel"
+}

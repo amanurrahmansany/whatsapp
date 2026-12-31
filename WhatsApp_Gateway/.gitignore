@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+engine/data/
+engine/auth_info/
+engine/logs/
+engine/node_modules/
+*.log
+/whatsapp-gateway-ubuntu.zip
+
+engine/test-results/
+engine/playwright-report/

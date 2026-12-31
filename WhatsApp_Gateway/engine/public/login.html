@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="light" style="background:#042825">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · __GATEWAY_APP_NAME__</title>
+  <link rel="preload" href="/assets/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/gateway.css?v=1798751585" />
+  <script src="/assets/login.js?v=1798751585" defer></script>
+</head>
+<body class="auth-page" data-login-mode="__GATEWAY_LOGIN_MODE__">
+  
+<aside class="showcase relative flex flex-col justify-between">
+ <div class="flex items-center gap-3 text-2xl font-extrabold tracking-tight"><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#47edbe"/><path d="M9 20a11 11 0 1 1 5 9.2L9 31l1.7-5.3A11 11 0 0 1 9 20Z" stroke="#073b36" stroke-width="2.6" fill="none"/><path d="m14 20 13-6-6 13-1-6Z" fill="#073b36"/></svg> <span class="brand-lockup">__GATEWAY_BRAND_FIRST__ <span class="gateway-name">__GATEWAY_BRAND_REST__</span></span></div>
+ <div class="hero">
+   <svg class="flight" viewBox="0 0 560 370" fill="none" aria-hidden="true">
+<defs>
+ <linearGradient id="wing" x2=".72" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#8dfad5"/></linearGradient>
+ <linearGradient id="fold" x2="1" y2=".3"><stop stop-color="#0ca781"/><stop offset="1" stop-color="#70ffd3"/></linearGradient>
+ <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".45"/><stop offset="1" stop-color="#98ffe4" stop-opacity=".08"/></linearGradient>
+ <radialGradient id="light"><stop stop-color="#19f2b7" stop-opacity=".25"/><stop offset="1" stop-color="#0ad596" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="287" cy="195" rx="260" ry="180" fill="url(#light)"/>
+<g transform="rotate(-18 280 190)" stroke="#62efc4">
+<ellipse cx="280" cy="190" rx="180" ry="87" stroke-opacity="0.33"/>
+<ellipse cx="280" cy="190" rx="223" ry="110" stroke-opacity="0.23"/>
+<ellipse cx="280" cy="190" rx="266" ry="133" stroke-opacity="0.13"/>
+<path d="M57 190a223 110 0 0 0 223 110" stroke-width="2" stroke-dasharray="4 7"/>
+<circle cx="460" cy="190" r="4" fill="#99ffdf"/>
+<circle cx="153" cy="280" r="4" fill="#99ffdf"/>
+</g>
+<g transform="rotate(7 280 180)" style="filter:drop-shadow(0 22px 18px #002e28aa)">
+<path d="M139 177 403 54 258 289 231 208Z" fill="url(#fold)"/>
+<path d="M258 289 274 223 403 54Z" fill="#018268"/>
+<path d="M139 177Q132 174 143 169L398 52Q405 49 403 56L231 208Z" fill="url(#wing)"/>
+<path d="M403 53 356 275Q355 283 348 278L268 221Z" fill="url(#wing)"/>
+<path d="M268 221 403 53 231 208 258 289Z" fill="url(#fold)"/>
+<path d="m268 221 135-168-144 167-1 69Z" fill="#53ebbc"/>
+</g>
+<g transform="translate(76 89) rotate(-11)">
+<rect width="81" height="65" rx="21" fill="#136053" stroke="url(#edge)" stroke-width="2"/>
+<path d="M22 27q0-7 7-7h23q7 0 7 7v12q0 7-7 7H36l-10 7v-8q-4-1-4-6Z" fill="#8bffda"/>
+<circle cx="32" cy="33" r="2.4" fill="#085446"/><circle cx="41" cy="33" r="2.4" fill="#085446"/><circle cx="50" cy="33" r="2.4" fill="#085446"/></g>
+<g transform="translate(418 220) rotate(12)">
+<rect width="70" height="64" rx="20" fill="#115849" stroke="url(#edge)" stroke-width="2"/>
+<path d="m15 33 9 9 17-21M30 36l6 6 18-21" stroke="#72ffcd" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<path transform="translate(206 59)" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9" fill="#abffdc"/>
+<path transform="translate(488 157)" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9" fill="#abffdc"/>
+<path transform="translate(104 275)" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9" fill="#abffdc"/>
+<path transform="translate(364 320)" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9" fill="#abffdc"/>
+</svg>   <h2>Every conversation.<br><span>One workspace.</span></h2>
+   <p>Manage WhatsApp chats, broadcasts and scheduled messages from a single dashboard.</p>
+ </div>
+</aside>
+<section class="entry flex flex-col items-center justify-center">
+<main class="auth-card">
+<div class="step-tag flex items-center gap-2 text-xs font-bold uppercase tracking-widest">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z"/><path d="m8 12 3 3 5-6"/></svg>
+<span id="stage">Workspace access</span></div>
+
+    <form id="passwordStep" class="hidden">
+      <h1 id="passwordTitle">Sign in</h1><p id="intro">Enter your details to access __GATEWAY_APP_NAME__.</p>
+      <label for="username">Username</label>
+      <input placeholder="Enter your username" id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+      <label for="password" id="passwordLabel">Password</label>
+      <span class="auth-secret-field">
+        <input placeholder="Enter your password" id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required />
+        <button type="button" class="auth-eye" data-shows="password" aria-label="Show password" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </button>
+      </span>
+      <div id="confirmField" class="hidden">
+        <label for="confirmPassword">Confirm password</label>
+        <span class="auth-secret-field">
+        <input placeholder="Repeat your password" id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="128" />
+        <button type="button" class="auth-eye" data-shows="confirmPassword" aria-label="Show password" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </button>
+      </span>
+      </div>
+      <button type="submit" class="primary" id="passwordSubmit">Continue <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+    </form>
+
+    <form id="codeStep" class="hidden">
+      <h1 id="codeTitle">Two-factor authentication</h1>
+      <div id="enrollBox" class="hidden">
+        <p>Scan this QR code with Google Authenticator.</p>
+        <img id="enrollQr" class="auth-qr" width="220" height="220" alt="Authenticator QR code" />
+        <p class="auth-secret">Setup key: <span class="mono" id="enrollSecret"></span></p>
+      </div>
+      <label for="code" id="codeLabel">6-digit code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="14" required />
+      <button type="submit" class="primary">Verify</button>
+      <button type="button" class="auth-link" id="recoveryToggle">Use a recovery code</button>
+    </form>
+
+    <section id="recoveryStep" class="hidden">
+      <h1>Recovery codes</h1>
+      <p>Save these codes now. They are shown only once. Each code signs you in once if you lose your phone.</p>
+      <pre id="recoveryCodes" class="auth-codes"></pre>
+      <button type="button" class="secondary" id="copyCodes">Copy</button>
+      <button type="button" class="primary" id="finish">I have saved them</button>
+    </section>
+
+    <p id="authError" class="auth-error" role="alert"></p>
+  </main>
+  <div class="secure flex items-center justify-center gap-2"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Protected by two-factor authentication</div></section>
+  <footer class="app-footer">
+  <span>&copy; <span id="copyrightYear">2027</span> __GATEWAY_APP_NAME__. All Rights Reserved.</span>
+  <span>Developed by <a href="https://amanurrahmansany.github.io/Port/" target="_blank" rel="noopener noreferrer">AR Sany</a></span>
+</footer>
+<script>
+  document.getElementById('copyrightYear').textContent = new Intl.DateTimeFormat('en', {
+    year: 'numeric', timeZone: 'Asia/Dhaka'
+  }).format(new Date());
+</script>
+</body>
+</html>
