@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="bn">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RABOPNIK — RABOPNIK WhatsApp HTTP Gateway</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%231daa61'%3E%3Cpath d='M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'/%3E%3C/svg%3E" />
+  <title>WhatsApp Gateway</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232b59d9'%3E%3Cpath d='M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
@@ -12,46 +12,76 @@
     <!-- 1. FAR-LEFT SLIM WHATSAPP ICON RAIL -->
     <aside class="wa-rail" aria-label="Main navigation">
       <div class="wa-rail-group">
-        <button type="button" class="wa-brand-btn" title="RABOPNIK WhatsApp HTTP Gateway" onclick="switchTab('chats')">
+        <button type="button" class="wa-brand-btn" title="WhatsApp Gateway" onclick="switchTab('chats')">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+          <span class="wa-brand-text">
+            <span class="wa-brand-name">WhatsApp Gateway</span>
+            <span class="wa-brand-ver mono" id="appVersionBadge">v1.2.17</span>
+          </span>
         </button>
 
-        <button type="button" class="nav-btn active" data-tab="chats" title="Chats (Live WhatsApp Mode)" onclick="switchTab('chats')">
+        <button type="button" class="nav-btn active" data-tab="chats" title="Chats" onclick="switchTab('chats')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span class="nav-label">Chats</span>
           <span class="rail-badge zero" id="navUnreadChatsBadge">0</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="broadcast" title="Broadcast & Groups" onclick="switchTab('broadcast')">
+        <button type="button" class="nav-btn" data-tab="broadcast" title="Broadcast" onclick="switchTab('broadcast')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3z"></path><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path></svg>
+          <span class="nav-label">Broadcast</span>
           <span class="rail-badge zero" id="navSelectedGroupsBadge">0</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="member-add" title="Safe Member Add" onclick="switchTab('member-add')">
+        <button type="button" class="nav-btn" data-tab="member-add" title="Add members" onclick="switchTab('member-add')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
+          <span class="nav-label">Members</span>
           <span class="rail-badge zero" id="navMemberAddBadge">0</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="scheduler" title="Scheduler" onclick="switchTab('scheduler')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+          <span class="nav-label">Schedule</span>
           <span class="rail-badge zero" id="navSchedulesBadge">0</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="inbox" title="Single Send & Delivery Logs" onclick="switchTab('inbox')">
+        <button type="button" class="nav-btn" data-tab="inbox" title="Direct message" onclick="switchTab('inbox')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>
+          <span class="nav-label">Direct</span>
           <span class="rail-badge zero" id="navInboxBadge">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="connection" title="WhatsApp connection" onclick="switchTab('connection')">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3z"></path><path d="M21 14v7h-7"></path></svg>
+          <span class="nav-label">Connection</span>
+          <span class="nav-status" id="navConnectionDot"></span>
         </button>
       </div>
 
       <div class="wa-rail-group">
-        <button type="button" class="nav-btn" data-tab="settings" title="Connection, QR & Settings" onclick="switchTab('settings')">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        <button type="button" class="nav-btn admin-only hidden" data-tab="audit" title="Audit log" onclick="switchTab('audit')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="14" y2="17"></line></svg>
+          <span class="nav-label">Audit log</span>
         </button>
 
-        <button type="button" class="wa-rail-avatar wa-rail-bottom-hide" id="sidebarRailAvatar" title="WhatsApp Account Status" onclick="switchTab('settings')">
-          <span id="sidebarAvatarInitial">R</span>
-          <img id="sidebarAvatarImg" class="wa-rail-avatar-img" alt="" />
-          <span class="pulse-dot" id="sidebarPulseDot"></span>
+        <button type="button" class="nav-btn" data-tab="users" title="Users" onclick="switchTab('users')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          <span class="nav-label">Users</span>
         </button>
+
+        <div class="wa-account hidden" id="accountBox">
+          <button type="button" class="wa-rail-avatar" id="sidebarRailAvatar" title="WhatsApp account" onclick="switchTab('connection')">
+            <span id="sidebarAvatarInitial">R</span>
+            <img id="sidebarAvatarImg" class="wa-rail-avatar-img" alt="" />
+            <span class="pulse-dot" id="sidebarPulseDot"></span>
+          </button>
+          <span class="wa-account-text">
+            <span class="wa-account-name" id="accountName"></span>
+            <span class="wa-account-role" id="accountRole"></span>
+          </span>
+          <button type="button" class="wa-signout" id="signOutBtn" title="Sign out" aria-label="Sign out" onclick="signOut()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -60,14 +90,12 @@
       <div class="wa-sidebar-header">
         <div class="wa-sidebar-title-wrap">
           <h1 class="wa-sidebar-title">Chats</h1>
-          <span class="wa-brand-pill">RABOPNIK</span>
-          <span class="wa-brand-ver mono" id="appVersionBadge">v1.2.17</span>
         </div>
         <div class="wa-header-actions">
-          <button type="button" class="wa-icon-btn" id="syncDataBtn" title="Sync WhatsApp Data (Chats, Groups, Lists &amp; History)" onclick="syncWhatsAppData()">
+          <button type="button" class="wa-icon-btn" id="syncDataBtn" title="Sync" onclick="syncWhatsAppData()">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
           </button>
-          <button type="button" class="wa-icon-btn primary-circle" title="New Direct Chat" onclick="openDirectSingleChat()">
+          <button type="button" class="wa-icon-btn primary-circle" title="New message" onclick="openDirectSingleChat()">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           </button>
         </div>
@@ -75,8 +103,8 @@
 
       <div class="wa-search-wrap">
         <div class="wa-search-box">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#667781" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <input id="groupSearchInput" type="text" placeholder="Search or start a new chat" oninput="renderGroupList()" />
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input id="groupSearchInput" type="text" placeholder="Search" oninput="renderGroupList()" />
         </div>
       </div>
 
@@ -84,7 +112,7 @@
       <div class="wa-filter-wrap" id="waFilterWrap">
         <div class="wa-filter-bar-row">
           <div class="wa-filter-bar" id="groupFilterBar"></div>
-          <button type="button" id="groupFilterDropdownBtn" class="wa-filter-drop-btn" title="সব WhatsApp Lists, Notes ও Auto Groups" aria-label="Filter lists dropdown" onclick="toggleFilterDropdown(event)">▾</button>
+          <button type="button" id="groupFilterDropdownBtn" class="wa-filter-drop-btn" title="Lists" aria-label="Filter lists dropdown" onclick="toggleFilterDropdown(event)">▾</button>
         </div>
         <div class="wa-filter-menu hidden" id="groupFilterDropdownMenu"></div>
       </div>
@@ -94,10 +122,10 @@
       <!-- Compact Automation Strip (Shown cleanly in Broadcast/Member Add or Select Mode; hidden in pure Live Chat mode) -->
       <div class="wa-auto-strip hidden" id="sidebarAutoStrip">
         <div class="wa-auto-bar">
-          <label class="wa-sel-badge" title="Select Mode অন/অফ করুন">
+          <label class="wa-sel-badge" title="Select groups">
             <input id="selectModeToggle" type="checkbox" onchange="toggleSelectMode(this.checked)" />
             <span class="wa-sel-text">
-              <strong id="selectedGroupCount">0 টি</strong>
+              <strong id="selectedGroupCount">0 selected</strong>
               <span class="wa-sel-slash">/</span>
               <span id="totalGroupCount">0</span>
             </span>
@@ -105,7 +133,7 @@
           <div class="wa-btn-cluster">
             <button type="button" class="wa-mini-btn green-soft" onclick="selectVisibleGroups(true)">Select All</button>
             <button type="button" class="wa-mini-btn" onclick="selectVisibleGroups(false)">Clear</button>
-            <button type="button" class="wa-mini-btn" onclick="copySmartGroupNames()" title="Copy Selected / Copy All Names — সিলেক্ট করা বা সব গ্রুপের নাম কপি করুন">Copy</button>
+            <button type="button" class="wa-mini-btn" onclick="copySmartGroupNames()" title="Copy group names">Copy</button>
             <button type="button" class="wa-mini-icon-btn sm" id="syncWaListsBtn" onclick="syncWhatsAppLists()" title="Sync WhatsApp Custom Lists" aria-label="Sync WhatsApp Lists">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
             </button>
@@ -114,12 +142,12 @@
 
         <div class="wa-note-bar">
           <select id="noteSelect" class="wa-mini-select" onchange="onSelectNoteDropdown()" aria-label="Saved group notes">
-            <option value="">-- নোট সিলেক্ট --</option>
+            <option value="">Saved notes</option>
           </select>
-          <button type="button" id="editActiveNoteBarBtn" class="wa-mini-icon-btn hidden" onclick="openEditNoteEditor()" title="সিলেক্ট করা নোট এডিট করুন" aria-label="Edit Note">
+          <button type="button" id="editActiveNoteBarBtn" class="wa-mini-icon-btn hidden" onclick="openEditNoteEditor()" title="Edit note" aria-label="Edit Note">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
           </button>
-          <button type="button" id="deleteActiveNoteBarBtn" class="wa-mini-icon-btn danger hidden" onclick="deleteSelectedNote()" title="সিলেক্ট করা নোট ডিলিট করুন" aria-label="Delete Note">
+          <button type="button" id="deleteActiveNoteBarBtn" class="wa-mini-icon-btn danger hidden" onclick="deleteSelectedNote()" title="Delete note" aria-label="Delete Note">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
           </button>
           <button type="button" class="wa-mini-btn note-new-btn" onclick="openNewNoteEditor()">+ New Note</button>
@@ -131,12 +159,12 @@
 
         <div class="note-editor hidden" id="noteEditorPanel">
           <div class="note-editor-head">
-            <span class="note-editor-title" id="noteEditorTitle">নতুন গ্রুপ নোট</span>
-            <button type="button" class="note-editor-close" onclick="closeNoteEditor()" title="বন্ধ করুন" aria-label="Close note editor">×</button>
+            <span class="note-editor-title" id="noteEditorTitle">New note</span>
+            <button type="button" class="note-editor-close" onclick="closeNoteEditor()" title="Close" aria-label="Close note editor">×</button>
           </div>
-          <input id="noteNameInput" class="note-editor-input" type="text" maxlength="100" placeholder="নোটের নাম লিখুন (যেমন: Corporate, Reseller)..." />
+          <input id="noteNameInput" class="note-editor-input" type="text" maxlength="100" placeholder="Name" />
           <div class="note-editor-subhead">
-            <label for="noteContentInput">গ্রুপ তালিকা</label>
+            <label for="noteContentInput">Groups</label>
             <div class="note-editor-quick">
               <button type="button" class="wa-mini-btn green-soft" onclick="selectAllGroupsIntoNote()">Select All Groups</button>
               <button type="button" class="wa-mini-btn" onclick="fillNoteFromChecked()">Use Checked</button>
@@ -145,7 +173,7 @@
           <textarea id="noteContentInput" class="note-editor-textarea" placeholder="Corporate Group A&#10;VIP Support Group"></textarea>
           <label class="note-editor-kw">
             <input id="noteKeywordModeInput" type="checkbox" />
-            <span>নামের অংশ (Keyword) মিললেই অটো-সিলেক্ট হবে</span>
+            <span>Match by keyword</span>
           </label>
           <div class="note-editor-foot">
             <button type="button" id="deleteNoteBtn" class="wa-mini-btn danger-soft hidden" onclick="deleteActiveNote()">Delete Note</button>
@@ -159,18 +187,17 @@
 
       <!-- Unified Scrollable Chat & Group List -->
       <div class="wa-chat-list" id="groupList">
-        <div class="msg" style="padding:16px; text-align:center;">WhatsApp চ্যাট ও গ্রুপ লোড হচ্ছে...</div>
+        <div class="msg" style="padding:16px; text-align:center;">Loading...</div>
       </div>
     </section>
 
     <!-- 3. RIGHT MAIN WORKSPACE -->
     <main class="wa-main">
-      <!--API_KEY_CARD-->
       <div id="quickQrBanner" class="wa-alert-strip hidden">
         <div>
-          <strong>WhatsApp কানেক্টেড নেই:</strong> <span id="quickQrStatusText">QR কোড স্ক্যান বা Pairing Code দিয়ে অ্যাকাউন্ট লিংক করুন।</span>
+          <strong>WhatsApp is not connected.</strong> <span id="quickQrStatusText"></span>
         </div>
-        <button type="button" class="green small" onclick="switchTab('settings')">Open QR / Connect Now</button>
+        <button type="button" class="green small" onclick="switchTab('connection')">Connect</button>
       </div>
 
       <!-- TAB 0 (DEFAULT): LIVE WHATSAPP DESKTOP CONVERSATION -->
@@ -182,20 +209,19 @@
             </button>
             <div class="wa-avatar sm c0" id="activeChatAvatar">R</div>
             <div style="min-width:0;">
-              <div class="wa-active-title" id="activeChatTitle">RABOPNIK WhatsApp HTTP Gateway</div>
-              <div class="wa-active-sub" id="activeChatSubtitle">বাম পাশ থেকে যেকোনো চ্যাট বা গ্রুপ সিলেক্ট করুন</div>
+              <div class="wa-active-title" id="activeChatTitle">No chat selected</div>
+              <div class="wa-active-sub" id="activeChatSubtitle"></div>
             </div>
           </div>
           <div class="wa-chat-header-right">
             <span id="connBadge" class="wa-status-chip">CHECKING</span>
-            <button type="button" class="wa-icon-btn" title="Search inside this chat" onclick="toggleInChatSearch()">
+            <button type="button" class="wa-icon-btn" title="Search in chat" onclick="toggleInChatSearch()">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
             </button>
-            <button type="button" class="wa-header-pill-btn" onclick="switchTab('broadcast')">Broadcast Mode</button>
-            <button type="button" class="wa-icon-btn" title="Safe Add Members to Active Group" onclick="openMemberAddForActiveChat()">
+            <button type="button" class="wa-icon-btn" title="Add members" onclick="openMemberAddForActiveChat()">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
             </button>
-            <button type="button" class="wa-icon-btn" title="Schedule Message" onclick="openScheduleForActiveChat()">
+            <button type="button" class="wa-icon-btn" title="Schedule" onclick="openScheduleForActiveChat()">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
             </button>
             <button type="button" class="wa-icon-btn" title="Refresh" onclick="refreshAll()">
@@ -205,42 +231,24 @@
         </header>
 
         <div class="wa-inchat-search hidden" id="inChatSearchBar">
-          <input id="inChatSearchInput" type="text" placeholder="এই চ্যাটের মেসেজ খুঁজুন..." oninput="renderLiveChatMessages()" />
+          <input id="inChatSearchInput" type="text" placeholder="Search in chat" oninput="renderLiveChatMessages()" />
           <button type="button" class="secondary small" onclick="toggleInChatSearch(false)">✕</button>
         </div>
 
         <div class="wa-canvas-wrap" ondragover="onDropZoneDragOver(event, this)" ondragleave="onDropZoneDragLeave(this)" ondrop="onDropZoneDrop(event, 'chat', this)">
           <div class="wa-messages-scroll" id="chatMessagesList">
-            <div class="wa-empty-canvas">
-              <div class="wa-avatar c0" style="margin:0 auto; width:56px; height:56px; font-size:22px;">R</div>
-              <h2>RABOPNIK WhatsApp Desktop</h2>
-              <p>বাম পাশের চ্যাট বা গ্রুপে ক্লিক করে সরাসরি লাইভ মেসেজ দেখুন ও রিপ্লাই দিন, অথবা একসাথে অনেক গ্রুপে পাঠাতে <strong>Broadcast Mode</strong> চালু করুন।</p>
-              <div class="row" style="justify-content:center;">
-                <button type="button" class="green" onclick="switchTab('broadcast')">Open Broadcast Mode</button>
-                <button type="button" class="secondary" onclick="switchTab('inbox')">New Single Chat</button>
-              </div>
-            </div>
+            <div class="wa-empty-canvas">Select a chat</div>
           </div>
 
-          <button type="button" id="chatScrollBottomBtn" class="wa-scroll-bottom-btn hidden" onclick="scrollLiveChatToBottom()" title="সর্বশেষ মেসেজে যান" aria-label="Scroll to latest messages">
+          <button type="button" id="chatScrollBottomBtn" class="wa-scroll-bottom-btn hidden" onclick="scrollLiveChatToBottom()" title="Latest messages" aria-label="Scroll to latest messages">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
             <span id="chatScrollUnreadBadge" class="wa-scroll-unread-badge hidden">0</span>
           </button>
-
-          <div class="wa-floating-telemetry" id="floatingTelemetryPill">
-            <span>Queue: <strong id="stQueued">0</strong></span>
-            <span>·</span>
-            <span>Sent: <strong id="stSent">0</strong> <span id="stDaily">(0 / 500)</span></span>
-            <span>·</span>
-            <span>Failed: <strong id="stFailed">0</strong></span>
-            <span>·</span>
-            <span id="topNextSendPill">Ready</span>
-          </div>
         </div>
 
         <form class="wa-composer-bar" onsubmit="sendActiveChatMessage(event)">
           <div id="chatReplyBar" class="wa-reply-strip hidden">
-            <div class="wa-reply-strip-main" onclick="if (replyTargetMessage) jumpToChatMessage(replyTargetMessage)" title="ক্লিক করে মূল মেসেজে যান">
+            <div class="wa-reply-strip-main" onclick="if (replyTargetMessage) jumpToChatMessage(replyTargetMessage)" title="Go to message">
               <div class="wa-quoted-head" id="chatReplySender">Replying to...</div>
               <div class="wa-quoted-text" id="chatReplyText"></div>
             </div>
@@ -264,16 +272,16 @@
           <div id="chatMediaPreview" class="media-preview hidden" style="margin-top:0;"></div>
           <div class="wa-composer-row">
             <input id="chatMediaInput" type="file" multiple class="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip" onchange="handleMediaFileChange('chat', this)" />
-            <button type="button" class="wa-icon-btn" title="Insert quick emoji" onclick="toggleChatEmojiBar()">
+            <button type="button" class="wa-icon-btn" title="Emoji" onclick="toggleChatEmojiBar()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>
             </button>
-            <button type="button" class="wa-icon-btn" title="Attach Images, PDF, Video or Audio (max 20) — অথবা Ctrl+V পেস্ট করুন" onclick="document.getElementById('chatMediaInput').click()">
+            <button type="button" class="wa-icon-btn" title="Attach files" onclick="document.getElementById('chatMediaInput').click()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
             </button>
-            <button type="button" class="wa-icon-btn" title="Schedule for this chat" onclick="openScheduleForActiveChat()">
+            <button type="button" class="wa-icon-btn" title="Schedule" onclick="openScheduleForActiveChat()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
             </button>
-            <textarea id="chatMessageInput" class="wa-composer-input" rows="1" placeholder="Type a message (Ctrl+V দিয়ে স্ক্রিনশট পেস্ট করা যাবে)" oninput="autoResizeTextarea(this)" onkeydown="handleChatInputKeydown(event)"></textarea>
+            <textarea id="chatMessageInput" class="wa-composer-input" rows="1" placeholder="Type a message" oninput="autoResizeTextarea(this)" onkeydown="handleChatInputKeydown(event)"></textarea>
             <button type="submit" class="wa-send-circle" id="chatSendBtn" title="Send message">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
@@ -290,13 +298,11 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"></polyline></svg>
             </button>
             <div>
-              <h2>Group Broadcast Composer</h2>
-              <div class="wa-panel-sub">বাম পাশ থেকে গ্রুপ সিলেক্ট করে একসাথে টেক্সট, ছবি, PDF বা ভিডিও নিরাপদ ডিলেতে পাঠান বা শিডিউল করুন</div>
+              <h2>Broadcast</h2>
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span class="pill status-sent" id="broadcastTargetChip">0 Groups Selected</span>
-            <button type="button" class="secondary small" onclick="switchTab('chats')">Back to Live Chat</button>
+            <span class="pill status-sent" id="broadcastTargetChip">0 selected</span>
           </div>
         </header>
 
@@ -304,27 +310,20 @@
           <div class="wa-studio-split">
             <div class="card">
               <form onsubmit="sendToSelectedGroups(event)">
-                <label for="groupMsgInput" style="margin-top:0;">গ্রুপ মেসেজ বা ফাইল ক্যাপশন (ফাইল দিলে লেখা খালি রাখলেও চলবে)</label>
+                <label for="groupMsgInput" style="margin-top:0;">Message</label>
                 <div class="composer-wrap">
                   <div class="composer-toolbar">
                     <div class="fmt-group">
                       <button type="button" class="fmt-btn" onclick="wrapGroupText('*')" title="Bold">B</button>
                       <button type="button" class="fmt-btn" onclick="wrapGroupText('_')" title="Italic"><i>I</i></button>
                       <button type="button" class="fmt-btn" onclick="wrapGroupText('~')" title="Strikethrough"><s>S</s></button>
-                      <button type="button" class="fmt-btn" onclick="insertGroupSnippet('🔔 ')">🔔</button>
-                      <button type="button" class="fmt-btn" onclick="insertGroupSnippet('✅ ')">✅</button>
-                      <button type="button" class="fmt-btn" onclick="insertGroupSnippet('⚡ ')">⚡</button>
                     </div>
-                    <span class="mono muted" style="font-size:11px;">WHATSAPP FORMAT</span>
+                    <span class="muted mono" id="groupCharCount" style="font-size:11px;">0 chars</span>
                   </div>
-                  <textarea id="groupMsgInput" oninput="updateGroupCharCount()" placeholder="প্রিয় গ্রাহকবৃন্দ, RABOPNIK সার্ভিস নোটিশ..."></textarea>
-                  <div class="composer-footer">
-                    <span class="mono" id="groupCharCount">0 chars</span>
-                    <span>অ্যান্টি-ব্যান ডিলে অটো-অ্যাক্টিভ</span>
-                  </div>
+                  <textarea id="groupMsgInput" oninput="updateGroupCharCount()"></textarea>
                 </div>
 
-                <label for="groupMediaInput">ছবি, ভিডিও, PDF/ডকুমেন্ট বা অডিও যুক্ত করুন (সর্বোচ্চ ২০টি)</label>
+                <label for="groupMediaInput">Attachments</label>
                 <div class="dropzone" ondragover="onDropZoneDragOver(event, this)" ondragleave="onDropZoneDragLeave(this)" ondrop="onDropZoneDrop(event, 'group', this)">
                   <input id="groupMediaInput" type="file" multiple accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip" onchange="handleMediaFileChange('group', this)" />
                 </div>
@@ -332,34 +331,33 @@
 
                 <div class="delay-grid">
                   <div>
-                    <label for="groupMinDelayInput">সর্বনিম্ন বিরতি (সেকেন্ড)</label>
+                    <label for="groupMinDelayInput">Min interval (seconds)</label>
                     <input id="groupMinDelayInput" type="number" step="0.5" min="0" max="3600" oninput="onGroupDelayInput()" />
                   </div>
                   <div>
-                    <label for="groupMaxDelayInput">সর্বোচ্চ বিরতি (সেকেন্ড)</label>
+                    <label for="groupMaxDelayInput">Max interval (seconds)</label>
                     <input id="groupMaxDelayInput" type="number" step="0.5" min="0" max="3600" oninput="onGroupDelayInput()" />
                   </div>
                   <div>
-                    <label for="groupScheduleTimeInput">শিডিউল সময় (পরে পাঠাতে চাইলে)</label>
+                    <label for="groupScheduleTimeInput">Schedule time</label>
                     <input id="groupScheduleTimeInput" type="datetime-local" />
                   </div>
                   <div>
-                    <label for="groupScheduleRepeatInput">রিপিট অপশন</label>
+                    <label for="groupScheduleRepeatInput">Repeat</label>
                     <select id="groupScheduleRepeatInput">
-                      <option value="once">একবার (Once)</option>
-                      <option value="daily">প্রতিদিন (Daily)</option>
-                      <option value="weekly">প্রতি সপ্তাহে (Weekly)</option>
-                      <option value="monthly">প্রতি মাসে (Monthly)</option>
+                      <option value="once">Once</option>
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
                     </select>
                   </div>
                 </div>
 
-                <div class="info-banner" id="groupEstimateBanner">বাম পাশ থেকে গ্রুপ সিলেক্ট করুন।</div>
+                <div class="info-banner" id="groupEstimateBanner"></div>
 
                 <div class="row">
-                  <button type="submit" class="green">Send to Selected Groups</button>
-                  <button type="button" class="secondary" onclick="scheduleSelectedGroups()">Schedule for Later</button>
-                  <button type="button" class="secondary" onclick="switchTab('member-add')">Safe Add Members</button>
+                  <button type="submit" class="green">Send</button>
+                  <button type="button" class="secondary" onclick="scheduleSelectedGroups()">Schedule</button>
                 </div>
                 <div class="msg" id="groupSendResult"></div>
               </form>
@@ -368,7 +366,7 @@
             <div>
               <div class="card">
                 <div class="card-header">
-                  <h3>Live Broadcast Queue</h3>
+                  <h3>Queue</h3>
                   <span class="pill status-sent" id="queueLiveStatePill">Ready</span>
                 </div>
                 <div class="wa-queue-ring-wrap">
@@ -376,8 +374,8 @@
                     <div class="wa-queue-ring-inner" id="queueProgressPct">0%</div>
                   </div>
                   <div>
-                    <div class="feed-title" id="queueLiveHeadline">কোনো কিউ চলমান নেই</div>
-                    <div class="feed-body" id="queueLiveSub">নিরাপদ র‍্যান্ডম ডিলে রেডি</div>
+                    <div class="feed-title" id="queueLiveHeadline">Idle</div>
+                    <div class="feed-body" id="queueLiveSub"></div>
                   </div>
                 </div>
                 <div class="wa-kpi-tiles">
@@ -395,18 +393,18 @@
                   </div>
                 </div>
                 <div class="row">
-                  <button type="button" class="secondary small" id="queuePauseBtn" onclick="pauseMessageQueue()">⏸ Pause</button>
-                  <button type="button" class="green small" id="queueResumeBtn" onclick="resumeMessageQueue()">▶ Resume</button>
+                  <button type="button" class="secondary small" id="queuePauseBtn" onclick="pauseMessageQueue()">Pause</button>
+                  <button type="button" class="green small" id="queueResumeBtn" onclick="resumeMessageQueue()">Resume</button>
                 </div>
               </div>
 
               <div class="card">
                 <div class="card-header">
-                  <h3>Selected Groups &amp; Note</h3>
+                  <h3>Selected groups</h3>
                   <span class="muted" id="activeNoteCardCount" style="font-size:12px;">0 selected</span>
                 </div>
                 <div class="note-pills" id="broadcastSelectedPreview"></div>
-                <div class="msg" id="broadcastNoteHint">বাম পাশ থেকে গ্রুপ বা সেভ করা নোট সিলেক্ট করুন।</div>
+                <div class="msg" id="broadcastNoteHint">No groups selected.</div>
               </div>
             </div>
           </div>
@@ -421,57 +419,56 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"></polyline></svg>
             </button>
             <div>
-              <h2>Safe Anti-Ban Member Add Studio</h2>
-              <div class="wa-panel-sub">বাম পাশ থেকে ১ বা একাধিক গ্রুপ সিলেক্ট করে নিরাপদ ধীরগতিতে মেম্বার অ্যাড করুন (২০০+ গ্রুপে চেকপয়েন্ট রিজিউমসহ)</div>
+              <h2>Add members</h2>
             </div>
           </div>
-          <span class="pill status-queued" id="addMembersSelectedCount">0 টি সিলেক্টেড</span>
+          <span class="pill status-queued" id="addMembersSelectedCount">0 selected</span>
         </header>
 
         <div class="wa-panel-scroll">
           <div class="card">
-            <div class="info-banner" id="addMembersTargetInfo" style="margin-top:0;">বাম পাশ থেকে কমপক্ষে ১টি গ্রুপ সিলেক্ট করুন।</div>
+            <div class="info-banner" id="addMembersTargetInfo" style="margin-top:0;">No groups selected.</div>
             <div class="msg" id="addMembersQuotaInfo"></div>
             <form onsubmit="addMembersToSelectedGroups(event)">
-              <label for="addMembersPhonesInput">যে নাম্বারগুলো অ্যাড করবেন (প্রতি লাইনে বা কমা দিয়ে, যেমন: 01712345678)</label>
+              <label for="addMembersPhonesInput">Phone numbers (one per line)</label>
               <textarea id="addMembersPhonesInput" placeholder="01712345678&#10;01812345678" oninput="updateMemberAddEstimate()"></textarea>
 
               <div class="delay-grid">
                 <div>
-                  <label for="addMemberMinDelayInput">সর্বনিম্ন ডিলে (সেকেন্ড)</label>
+                  <label for="addMemberMinDelayInput">Min interval (seconds)</label>
                   <input id="addMemberMinDelayInput" type="number" min="5" max="600" value="15" oninput="updateMemberAddEstimate()" />
                 </div>
                 <div>
-                  <label for="addMemberMaxDelayInput">সর্বোচ্চ ডিলে (সেকেন্ড)</label>
+                  <label for="addMemberMaxDelayInput">Max interval (seconds)</label>
                   <input id="addMemberMaxDelayInput" type="number" min="5" max="600" value="30" oninput="updateMemberAddEstimate()" />
                 </div>
                 <div>
-                  <label for="addMemberDailyLimitInput">দৈনিক অ্যাড লিমিট</label>
+                  <label for="addMemberDailyLimitInput">Daily limit</label>
                   <input id="addMemberDailyLimitInput" type="number" min="1" max="500" value="250" oninput="updateMemberAddEstimate()" />
                 </div>
                 <div>
-                  <label for="addMemberCooldownEveryInput">প্রতি কতটি অ্যাডে বিরতি</label>
+                  <label for="addMemberCooldownEveryInput">Pause after (adds)</label>
                   <input id="addMemberCooldownEveryInput" type="number" min="0" max="50" value="5" oninput="updateMemberAddEstimate()" />
                 </div>
                 <div>
-                  <label for="addMemberCooldownSecInput">বিরতির সময় (সেকেন্ড)</label>
+                  <label for="addMemberCooldownSecInput">Pause length (seconds)</label>
                   <input id="addMemberCooldownSecInput" type="number" min="0" max="600" value="45" oninput="updateMemberAddEstimate()" />
                 </div>
               </div>
 
               <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin-top:10px;">
                 <input id="addMemberAutoInviteCheckbox" type="checkbox" checked style="width:auto;" />
-                <span>প্রাইভেসি লকড (403) নাম্বারে অটো Group Invite কার্ড পাঠাবে</span>
+                <span>Send an invite when privacy settings block adding</span>
               </label>
 
-              <div class="info-banner" id="addMembersEstimateBanner">বাম পাশ থেকে গ্রুপ ও নাম্বার দিলে আনুমানিক সময় দেখাবে।</div>
+              <div class="info-banner" id="addMembersEstimateBanner"></div>
 
               <div class="row">
-                <button type="submit" class="green" id="startAddMembersBtn">Start Safe Add to Selected Group</button>
-                <button type="button" class="secondary hidden" id="resumeAddMembersBtn" onclick="resumeAddMembersBatch()">Resume Saved Batch</button>
-                <button type="button" class="danger hidden" id="stopAddMembersBtn" onclick="stopAddMembersBatch()">Stop Batch</button>
-                <button type="button" class="secondary" onclick="saveMemberAddSettings(false)">Save Safe Settings</button>
-                <button type="button" class="secondary" onclick="fetchSelectedGroupInvite()">Get Group Invite Link</button>
+                <button type="submit" class="green" id="startAddMembersBtn">Start</button>
+                <button type="button" class="secondary hidden" id="resumeAddMembersBtn" onclick="resumeAddMembersBatch()">Resume</button>
+                <button type="button" class="danger hidden" id="stopAddMembersBtn" onclick="stopAddMembersBatch()">Stop</button>
+                <button type="button" class="secondary" onclick="saveMemberAddSettings(false)">Save settings</button>
+                <button type="button" class="secondary" onclick="fetchSelectedGroupInvite()">Get invite link</button>
               </div>
             </form>
             <div class="msg" id="addMembersInviteBox"></div>
@@ -484,20 +481,19 @@
       <section id="tab-scheduler" class="tab-section hidden">
         <header class="wa-panel-header">
           <div>
-            <h2>Scheduled Messages</h2>
-            <div class="wa-panel-sub">নির্ধারিত সময়ে গ্রুপ বা পার্সোনাল নাম্বারে অটোমেটিক মেসেজ ও মিডিয়া পাঠানোর তালিকা</div>
+            <h2>Schedule</h2>
           </div>
           <div style="display:flex; gap:8px;">
             <button type="button" class="secondary small" onclick="refreshFeeds()">Refresh</button>
-            <button type="button" class="green small" onclick="switchTab('broadcast')">+ Group Schedule</button>
-            <button type="button" class="secondary small" onclick="switchTab('inbox')">+ Single Schedule</button>
+            <button type="button" class="green small" onclick="switchTab('broadcast')">Schedule broadcast</button>
+            <button type="button" class="secondary small" onclick="switchTab('inbox')">Schedule direct message</button>
           </div>
         </header>
 
         <div class="wa-panel-scroll">
           <div class="card">
             <div id="schedulesList" class="feed-list">
-              <div class="msg">কোনো শিডিউল করা মেসেজ নেই।</div>
+              <div class="msg">No scheduled messages.</div>
             </div>
           </div>
         </div>
@@ -516,20 +512,20 @@
                 <div class="wa-avatar sm c0" id="directRecipientAvatar">+88</div>
                 <div class="wa-recipient-pill">
                   <span class="wa-recipient-prefix">To:</span>
-                  <input id="phoneInput" type="text" autocomplete="off" placeholder="01712345678 বা +880..." oninput="onDirectPhoneInput()" onkeydown="handleDirectPhoneKeydown(event)" />
+                  <input id="phoneInput" type="text" autocomplete="off" placeholder="01712345678" oninput="onDirectPhoneInput()" onkeydown="handleDirectPhoneKeydown(event)" />
                 </div>
-                <button type="button" class="wa-direct-check-btn" onclick="checkSingleNumber()">Check WhatsApp</button>
+                <button type="button" class="wa-direct-check-btn" onclick="checkSingleNumber()">Check</button>
                 <span class="wa-verify-pill hidden" id="singleCheckResult" title="WhatsApp verification status"></span>
               </div>
 
               <div class="wa-direct-header-right">
-                <button type="button" class="wa-icon-btn active-soft" id="directScheduleHeaderBtn" title="Toggle Schedule Bar" onclick="toggleDirectScheduleStrip()">
+                <button type="button" class="wa-icon-btn active-soft" id="directScheduleHeaderBtn" title="Schedule" onclick="toggleDirectScheduleStrip()">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
                 </button>
-                <button type="button" class="wa-icon-btn active-soft" id="directDrawerToggleBtn" title="Toggle Delivery &amp; Inbox Drawer" onclick="toggleDirectDrawer()">
+                <button type="button" class="wa-icon-btn active-soft" id="directDrawerToggleBtn" title="Activity" onclick="toggleDirectDrawer()">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>
                 </button>
-                <button type="button" class="wa-icon-btn" title="Refresh Logs" onclick="refreshFeeds()">
+                <button type="button" class="wa-icon-btn" title="Refresh" onclick="refreshFeeds()">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
                 </button>
               </div>
@@ -543,23 +539,23 @@
             <div class="wa-direct-schedule-strip" id="directScheduleStrip">
               <div class="wa-sched-input-wrap">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                <input id="singleScheduleTimeInput" type="datetime-local" aria-label="শিডিউল সময়" />
+                <input id="singleScheduleTimeInput" type="datetime-local" aria-label="Schedule time" />
               </div>
 
-              <div class="wa-repeat-pills" id="singleRepeatPills" role="group" aria-label="রিপিট অপশন">
+              <div class="wa-repeat-pills" id="singleRepeatPills" role="group" aria-label="Repeat">
                 <button type="button" class="wa-repeat-pill active" data-repeat="once" onclick="setSingleRepeat('once')">Once</button>
                 <button type="button" class="wa-repeat-pill" data-repeat="daily" onclick="setSingleRepeat('daily')">Daily</button>
                 <button type="button" class="wa-repeat-pill" data-repeat="weekly" onclick="setSingleRepeat('weekly')">Weekly</button>
                 <button type="button" class="wa-repeat-pill" data-repeat="monthly" onclick="setSingleRepeat('monthly')">Monthly</button>
               </div>
               <select id="singleScheduleRepeatInput" class="hidden" aria-hidden="true">
-                <option value="once">একবার (Once)</option>
-                <option value="daily">প্রতিদিন (Daily)</option>
-                <option value="weekly">প্রতি সপ্তাহে (Weekly)</option>
-                <option value="monthly">প্রতি মাসে (Monthly)</option>
+                <option value="once">Once</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
               </select>
 
-              <button type="button" class="wa-direct-sched-btn" onclick="scheduleSingleMessage()">Schedule Single</button>
+              <button type="button" class="wa-direct-sched-btn" onclick="scheduleSingleMessage()">Schedule</button>
             </div>
 
             <!-- Native Attachment Chips Bar -->
@@ -579,16 +575,13 @@
               </div>
               <div class="wa-composer-row">
                 <input id="singleMediaInput" type="file" multiple class="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip" onchange="handleMediaFileChange('single', this)" />
-                <button type="button" class="wa-icon-btn" title="Attach Images, PDF, Video or Audio (max 20)" onclick="document.getElementById('singleMediaInput').click()">
+                <button type="button" class="wa-icon-btn" title="Attach files" onclick="document.getElementById('singleMediaInput').click()">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
                 </button>
-                <button type="button" class="wa-icon-btn" title="Insert quick emoji" onclick="toggleDirectEmojiBar()">
+                <button type="button" class="wa-icon-btn" title="Emoji" onclick="toggleDirectEmojiBar()">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>
                 </button>
-                <button type="button" class="wa-icon-btn active-soft" id="directScheduleComposerBtn" title="Toggle Schedule Bar" onclick="toggleDirectScheduleStrip()">
-                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
-                </button>
-                <textarea id="msgInput" class="wa-composer-input" rows="1" placeholder="Type a message or caption..." oninput="autoResizeTextarea(this)" onkeydown="handleDirectMsgKeydown(event)"></textarea>
+                <textarea id="msgInput" class="wa-composer-input" rows="1" placeholder="Type a message" oninput="autoResizeTextarea(this)" onkeydown="handleDirectMsgKeydown(event)"></textarea>
                 <button type="submit" class="wa-send-circle" id="directSendBtn" title="Send Message">
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
                 </button>
@@ -600,15 +593,15 @@
           <!-- Right Slim Delivery & Inbox Activity Drawer -->
           <aside class="wa-activity-drawer" id="directActivityDrawer" aria-label="Delivery and Inbox activity">
             <header class="wa-drawer-header">
-              <h3>Delivery &amp; Inbox</h3>
-              <button type="button" class="wa-icon-btn" title="Refresh Delivery &amp; Inbox" onclick="refreshFeeds()">
+              <h3>Activity</h3>
+              <button type="button" class="wa-icon-btn" title="Refresh" onclick="refreshFeeds()">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
               </button>
             </header>
 
             <div class="wa-drawer-tabs" role="tablist">
-              <button type="button" class="wa-drawer-tab active" id="drawerTabDelivery" onclick="setActivityDrawerTab('delivery')">Delivery Status</button>
-              <button type="button" class="wa-drawer-tab" id="drawerTabIncoming" onclick="setActivityDrawerTab('incoming')">Incoming (<span id="drawerIncomingCount">0</span>)</button>
+              <button type="button" class="wa-drawer-tab active" id="drawerTabDelivery" onclick="setActivityDrawerTab('delivery')">Sent</button>
+              <button type="button" class="wa-drawer-tab" id="drawerTabIncoming" onclick="setActivityDrawerTab('incoming')">Received (<span id="drawerIncomingCount">0</span>)</button>
             </div>
 
             <div class="wa-drawer-delivery-pane" id="drawerDeliveryPane">
@@ -619,138 +612,191 @@
                 <button type="button" class="wa-filter-pill" onclick="setJobsFilter('failed', this)">Failed</button>
               </div>
               <div id="recentJobsList" class="wa-drawer-scroll">
-                <div class="msg" style="padding:14px;">এখনো কোনো মেসেজ পাঠানো হয়নি।</div>
+                <div class="msg" style="padding:14px;">No messages sent.</div>
               </div>
             </div>
 
             <div class="wa-drawer-incoming-pane" id="drawerIncomingPane">
               <div class="wa-drawer-incoming-head">
-                <span>Recent Incoming</span>
+                <span>Received</span>
                 <button type="button" class="wa-mini-link" id="drawerExpandIncomingBtn" onclick="setActivityDrawerTab('incoming')">View All</button>
               </div>
               <div id="inboxList" class="wa-drawer-incoming-list">
-                <div class="msg" style="padding:10px 14px;">এখনো কোনো ইনকামিং মেসেজ আসেনি।</div>
+                <div class="msg" style="padding:10px 14px;">No incoming messages.</div>
               </div>
             </div>
           </aside>
         </div>
       </section>
 
-      <!-- TAB 5: CONNECTION, ANTI-BAN DELAY & AUTO-UPDATE SETTINGS -->
-      <section id="tab-settings" class="tab-section hidden">
+      <!-- WHATSAPP CONNECTION -->
+      <section id="tab-connection" class="tab-section hidden">
         <header class="wa-panel-header">
-          <div>
-            <h2>Connection, QR &amp; Settings</h2>
-            <div class="wa-panel-sub">WhatsApp লিংক (QR / Pairing Code), অ্যান্টি-ব্যান মেসেজ ডিলে এবং অটো-আপডেট কন্ট্রোল</div>
-          </div>
+          <h2>Connection</h2>
           <div style="display:flex; align-items:center; gap:8px;">
             <span class="muted" id="sidebarStatusLabel" style="font-size:12px; font-weight:700;">CHECKING</span>
             <span class="muted mono" id="sidebarAccountLine" style="font-size:12px;">Not connected</span>
           </div>
         </header>
-
         <div class="wa-panel-scroll">
           <div class="wa-panel-grid">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>WhatsApp Connection (QR &amp; Pairing Code)</h3>
-                  <div class="sub" id="accountInfo">অ্যাকাউন্ট স্ট্যাটাস চেক হচ্ছে...</div>
+                  <h3>WhatsApp connection</h3>
+                  <div class="sub" id="accountInfo"></div>
                 </div>
               </div>
-              <div class="qr-wrap" id="qrBox">লোড হচ্ছে...</div>
+              <div class="qr-wrap" id="qrBox">Loading...</div>
               <div id="pairingBox" class="hidden" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--wa-border);">
-                <label for="pairPhoneInput" style="margin-top:0;">QR স্ক্যান না হলে ফোন নাম্বার দিয়ে ৮-সংখ্যার Pairing Code নিন</label>
+                <label for="pairPhoneInput" style="margin-top:0;">Link with phone number</label>
                 <div class="row" style="margin-top:0;">
-                  <input id="pairPhoneInput" type="text" placeholder="01712345678 বা 8801712345678" style="flex:1; min-width:180px;" />
-                  <button type="button" class="secondary small" onclick="requestPairingCode()">Get Pairing Code</button>
+                  <input id="pairPhoneInput" type="text" placeholder="01712345678" style="flex:1; min-width:180px;" />
+                  <button type="button" class="secondary small" onclick="requestPairingCode()">Get code</button>
                 </div>
                 <div class="info-banner hidden" id="pairCodeResult"></div>
               </div>
               <div class="row">
                 <button type="button" class="secondary" onclick="refreshAll()">Refresh</button>
-                <button type="button" class="danger" onclick="logoutWa()">New QR / Logout</button>
+                <button type="button" class="danger" onclick="logoutWa()">Unlink / new QR</button>
               </div>
             </div>
 
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>অ্যান্টি-ব্যান মেসেজ ডিলে ও দৈনিক লিমিট</h3>
-                  <div class="sub">প্রতি মেসেজের মাঝে নিরাপদ র‍্যান্ডম বিরতি নির্ধারণ করুন</div>
+                  <h3>Sending limits</h3>
                 </div>
               </div>
-              <div class="info-banner" id="delayLiveBanner" style="margin-top:0;">বর্তমান ডিলে লোড হচ্ছে...</div>
               <form onsubmit="saveDelaySettings(event)">
                 <div class="delay-grid">
                   <div>
-                    <label for="minDelaySecInput">সর্বনিম্ন বিরতি (সেকেন্ড)</label>
+                    <label for="minDelaySecInput">Min interval (seconds)</label>
                     <input id="minDelaySecInput" type="number" step="0.5" min="0" max="3600" required />
                   </div>
                   <div>
-                    <label for="maxDelaySecInput">সর্বোচ্চ বিরতি (সেকেন্ড)</label>
+                    <label for="maxDelaySecInput">Max interval (seconds)</label>
                     <input id="maxDelaySecInput" type="number" step="0.5" min="0" max="3600" required />
                   </div>
                   <div>
-                    <label for="dailyLimitInput">দৈনিক মেসেজ লিমিট (0 = অসীম)</label>
+                    <label for="dailyLimitInput">Daily limit (0 = unlimited)</label>
                     <input id="dailyLimitInput" type="number" step="1" min="0" max="100000" required />
                   </div>
                 </div>
                 <div class="row">
-                  <button type="submit" class="green">Save Delay Settings</button>
+                  <button type="submit" class="green">Save</button>
                   <span class="msg" id="delaySaveResult" style="margin-top:0;"></span>
                 </div>
               </form>
             </div>
-          </div>
 
-          <div class="wa-panel-grid">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>WhatsApp Custom Lists &amp; Data Safety</h3>
-                  <div class="sub">সিঙ্ক করা WhatsApp লিস্ট ও লোকাল ডাটা সুরক্ষা</div>
+                  <h3>WhatsApp data</h3>
                 </div>
               </div>
               <div class="note-pills" id="settingsListsChips">
-                <span class="muted" style="font-size:12px;">লিস্ট লোড হচ্ছে...</span>
-              </div>
-              <div class="wa-safety-chips">
-                <div class="wa-safety-chip">🔒 auth_info/ Protected</div>
-                <div class="wa-safety-chip">⚡ Atomic JSON Writes</div>
-                <div class="wa-safety-chip">⏸ Auto-Pause Queue</div>
+                
               </div>
               <div class="row">
-                <button type="button" class="green small" id="settingsSyncAllBtn" onclick="syncWhatsAppData()">↻ Sync All WhatsApp Data</button>
-                <button type="button" class="secondary small" onclick="syncWhatsAppLists()">Sync Lists Only</button>
+                <button type="button" class="green small" id="settingsSyncAllBtn" onclick="syncWhatsAppData()">Sync all</button>
+                <button type="button" class="secondary small" onclick="syncWhatsAppLists()">Sync lists</button>
               </div>
-              <div class="msg" id="settingsSyncHint">টিপস: পুরোনো সেশন থেকে সব চ্যাট ও বহু দিনের মেসেজ একসাথে ফুল-সিঙ্ক করতে চাইলে উপরে <strong>New QR / Logout</strong> দিয়ে একবার রিলিংক করুন (v1.2.2-এ Full History Sync চালু করা আছে)।</div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>Software Version &amp; GitHub Auto-Update</h3>
-                  <div class="sub">স্টার্টআপ ও প্রতি ৩০ মিনিটে ব্যাকগ্রাউন্ডে অটো আপডেট চেক ও ইনস্টল হয় (WhatsApp সেশন ও ডাটা সম্পূর্ণ সুরক্ষিত থাকে)</div>
-                </div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  <span class="pill status-sent" id="autoUpdateBadge">Auto-Update: ON</span>
-                  <span class="pill status-queued" id="updateRepoBadge">GitHub Not Configured</span>
-                </div>
-              </div>
-              <div class="info-banner" id="versionInfoBanner" style="margin-top:0;">
-                <strong>Current Version:</strong> <span class="mono" id="appVersionText">v1.2.17</span>
-                <span class="muted"> · Build: <span class="mono" id="appBuildIdText">-</span></span>
-              </div>
-              <div class="row" style="margin-top:10px;">
-                <button type="button" class="secondary" onclick="checkAppUpdates()">Check for Updates</button>
-                <button type="button" class="green hidden" id="applyUpdateBtn" onclick="applyAppUpdate()">Install Latest Update &amp; Restart</button>
-              </div>
-              <div class="msg" id="updateStatusMsg"></div>
             </div>
           </div>
         </div>
       </section>
+
+      <!-- TAB 6: AUDIT LOG (ADMIN) -->
+      <section id="tab-audit" class="tab-section hidden">
+        <header class="wa-panel-header">
+          <h2>Audit log</h2>
+          <button type="button" class="secondary small" onclick="loadAuditLog()">Refresh</button>
+        </header>
+        <div class="wa-panel-scroll">
+          <div class="card">
+            <div class="table-toolbar">
+              <input id="auditSearch" type="text" placeholder="Search user, action, details or IP" aria-label="Search audit log" oninput="onAuditSearch()" />
+              <select id="auditResult" aria-label="Result" onchange="loadAuditLog(0)">
+                <option value="all">All results</option>
+                <option value="ok">OK</option>
+                <option value="failed">Failed</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th><th>IP</th><th>Result</th></tr></thead>
+                <tbody id="auditRows"></tbody>
+              </table>
+            </div>
+            <div class="table-pager">
+              <span class="muted" id="auditRange"></span>
+              <button type="button" class="secondary small" id="auditPrev" onclick="moveAuditPage(-1)">Previous</button>
+              <button type="button" class="secondary small" id="auditNext" onclick="moveAuditPage(1)">Next</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: USERS (ADMIN) -->
+      <section id="tab-users" class="tab-section hidden">
+        <header class="wa-panel-header">
+          <h2>Users</h2>
+          <span class="msg" id="usersMsg" role="status" style="margin-top:0;"></span>
+        </header>
+        <div class="wa-panel-scroll">
+          <div class="card admin-only hidden">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Username</th><th>Role</th><th>2FA</th><th>Status</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody id="userRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card admin-only hidden">
+            <div class="card-header"><h3>Add user</h3></div>
+            <form class="user-form" onsubmit="createUser(event)">
+              <div>
+                <label for="newUserName">Username</label>
+                <input id="newUserName" name="username" type="text" autocomplete="off" minlength="3" maxlength="32" required />
+              </div>
+              <div>
+                <label for="newUserPassword">Password (at least 10 characters)</label>
+                <input id="newUserPassword" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required />
+              </div>
+              <div>
+                <label for="newUserRole">Role</label>
+                <select id="newUserRole" name="role">
+                  <option value="operator">Operator</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <button type="submit" class="green">Add user</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>Change password</h3></div>
+            <form class="user-form password-form" onsubmit="changeOwnPassword(event)">
+              <div>
+                <label for="currentPasswordInput">Current password</label>
+                <input id="currentPasswordInput" name="currentPassword" type="password" autocomplete="current-password" required />
+              </div>
+              <div>
+                <label for="newPasswordInput">New password (at least 10 characters)</label>
+                <input id="newPasswordInput" name="newPassword" type="password" autocomplete="new-password" minlength="10" maxlength="128" required />
+              </div>
+              <div>
+                <label for="confirmPasswordInput">Confirm new password</label>
+                <input id="confirmPasswordInput" name="confirmPassword" type="password" autocomplete="new-password" minlength="10" maxlength="128" required />
+              </div>
+              <button type="submit" class="green">Change password</button>
+            </form>
+            <div class="msg" id="passwordMsg" role="status"></div>
+          </div>
+        </div>
+      </section>
+      <footer class="app-footer">© 2026 Developed by <a href="https://amanurrahmansany.github.io/Port/" target="_blank" rel="noopener noreferrer">AR-Sany</a></footer>
     </main>
   </div>
 
@@ -760,8 +806,8 @@
       <img id="lightboxImg" alt="Full media preview" />
       <div class="wa-lightbox-bar">
         <span id="lightboxCaption">Image</span>
-        <a id="lightboxDownloadLink" class="secondary small" style="text-decoration:none; padding:4px 10px; border-radius:999px; background:#fff; color:#111b21;" download>⬇ Download</a>
-        <button type="button" class="danger small" style="border-radius:999px;" onclick="closeImageLightbox()">✕ Close</button>
+        <a id="lightboxDownloadLink" class="secondary small" style="text-decoration:none; padding:4px 10px; border-radius:999px; background:#fff; color:#111b21;" download>Download</a>
+        <button type="button" class="danger small" style="border-radius:999px;" onclick="closeImageLightbox()">Close</button>
       </div>
     </div>
   </div>
@@ -775,16 +821,29 @@
       </div>
       <div class="wa-modal-body">
         <div class="info-banner" id="forwardPreviewText" style="margin-top:0; margin-bottom:10px;"></div>
-        <input id="forwardSearchInput" type="text" placeholder="চ্যাট বা গ্রুপ খুঁজুন..." oninput="renderForwardTargets()" style="margin-bottom:10px;" />
+        <input id="forwardSearchInput" type="text" placeholder="Search" oninput="renderForwardTargets()" style="margin-bottom:10px;" />
         <div id="forwardTargetList" style="display:flex; flex-direction:column; gap:4px;"></div>
         <div class="msg" id="forwardStatusMsg"></div>
       </div>
       <div class="wa-modal-foot">
         <button type="button" class="secondary small" onclick="closeForwardModal()">Cancel</button>
-        <button type="button" class="green small" id="forwardConfirmBtn" onclick="confirmForwardMessage()">↪ Forward Selected</button>
+        <button type="button" class="green small" id="forwardConfirmBtn" onclick="confirmForwardMessage()">Forward Selected</button>
       </div>
     </div>
   </div>
+
+  <dialog id="passwordDialog" class="form-dialog" aria-labelledby="passwordDialogTitle">
+    <form id="passwordDialogForm" onsubmit="submitPasswordDialog(event)">
+      <h3 id="passwordDialogTitle"></h3>
+      <label for="dialogPassword">New password (at least 10 characters)</label>
+      <input id="dialogPassword" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required />
+      <div class="msg" id="passwordDialogMsg" role="alert"></div>
+      <div class="row">
+        <button type="submit" class="green">Save</button>
+        <button type="button" class="secondary" onclick="document.getElementById('passwordDialog').close()">Cancel</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/assets/app.js" defer></script>
 </body>

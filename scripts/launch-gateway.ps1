@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $projectRoot
 
-$Host.UI.RawUI.WindowTitle = 'RABOPNIK WhatsApp Gateway'
+$Host.UI.RawUI.WindowTitle = 'WhatsApp Gateway'
 
 function Refresh-EnvPath {
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -32,7 +32,7 @@ function Get-NodeMajorVersion {
 # Zero-Setup Step 1: Ensure Node.js 20+ automatically
 $nodeMajor = Get-NodeMajorVersion
 if ($nodeMajor -lt 20) {
-  Write-Host '[RABOPNIK Setup] Node.js 20+ not found. Installing automatically via winget...' -ForegroundColor Yellow
+  Write-Host '[Setup] Node.js 20+ not found. Installing automatically via winget...' -ForegroundColor Yellow
   $winget = Get-Command winget -ErrorAction SilentlyContinue
   if ($winget) {
     & winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
@@ -52,7 +52,7 @@ $envFile = Join-Path $projectRoot '.env'
 $envExample = Join-Path $projectRoot '.env.example'
 if (-not (Test-Path $envFile) -and (Test-Path $envExample)) {
   Copy-Item $envExample $envFile
-  Write-Host '[RABOPNIK Setup] Created default .env configuration automatically.' -ForegroundColor Green
+  Write-Host '[Setup] Created default .env configuration automatically.' -ForegroundColor Green
 }
 
 # Read settings from .env if present
@@ -79,7 +79,7 @@ if (Test-Path (Join-Path $projectRoot '.git')) {
 
 # Zero-Setup Step 3: Ensure dependencies are installed automatically
 if (-not (Test-Path (Join-Path $projectRoot 'node_modules'))) {
-  Write-Host '[RABOPNIK Setup] Installing dependencies automatically for first launch...' -ForegroundColor Cyan
+  Write-Host '[Setup] Installing dependencies automatically for first launch...' -ForegroundColor Cyan
   if (Test-Path (Join-Path $projectRoot 'package-lock.json')) {
     & npm ci --omit=dev
     if ($LASTEXITCODE -ne 0) { & npm install --omit=dev }
@@ -93,25 +93,7 @@ if (-not (Test-Path (Join-Path $projectRoot 'node_modules'))) {
   }
 }
 
-# Zero-Setup Step 4: Create Desktop shortcut silently if missing
-try {
-  $desktopDir = [Environment]::GetFolderPath('Desktop')
-  $shortcutPath = Join-Path $desktopDir 'RABOPNIK WhatsApp Gateway.lnk'
-  if (-not (Test-Path $shortcutPath)) {
-    $targetBat = Join-Path $projectRoot 'Start-RABOPNIK-WhatsApp.bat'
-    $sh = New-Object -ComObject WScript.Shell
-    $sc = $sh.CreateShortcut($shortcutPath)
-    $sc.TargetPath = $targetBat
-    $sc.WorkingDirectory = $projectRoot
-    $sc.Description = 'Start RABOPNIK WhatsApp Gateway'
-    $sc.IconLocation = "$env:SystemRoot\System32\SHELL32.dll,14"
-    $sc.Save()
-  }
-} catch {
-  # Best-effort Desktop shortcut only
-}
-
-# Zero-Setup Step 5: Silent best-effort auto-update before boot (unless -Restart or offline)
+# Zero-Setup Step 4: Silent best-effort auto-update before boot (unless -Restart or offline)
 if ($autoUpdate -and -not $Restart -and $hasUpdateSource) {
   $updaterScript = Join-Path $PSScriptRoot 'update-gateway.ps1'
   if (Test-Path $updaterScript) {
@@ -182,10 +164,10 @@ function Stop-GatewayOnPort([int]$TargetPort) {
         $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $procId" -ErrorAction SilentlyContinue
         $cmdLine = if ($cim) { [string]$cim.CommandLine } else { '' }
         if ($cmdLine -and $cmdLine -notmatch 'src[\\/]index\.js' -and $cmdLine -notmatch [regex]::Escape($projectRoot)) {
-          Write-Host "[RABOPNIK Gateway] Port $TargetPort is used by another Node app (PID $procId); leaving it untouched." -ForegroundColor DarkGray
+          Write-Host "[Gateway] Port $TargetPort is used by another Node app (PID $procId); leaving it untouched." -ForegroundColor DarkGray
           continue
         }
-        Write-Host "[RABOPNIK Gateway] Stopping previous gateway process (PID $procId)..." -ForegroundColor Yellow
+        Write-Host "[Gateway] Stopping previous gateway process (PID $procId)..." -ForegroundColor Yellow
         Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
         if (Get-Process -Id $procId -ErrorAction SilentlyContinue) {
           & taskkill /PID $procId /F /T 2>$null | Out-Null
@@ -215,28 +197,28 @@ try {
     $isSameVersion = [string]::IsNullOrWhiteSpace($currentVersion) -or ($resp.version -eq $currentVersion)
     $isCurrentBuild = (-not [string]::IsNullOrWhiteSpace($currentBuildId)) -and ($resp.buildId -eq $currentBuildId) -and $isSameVersion
     if (-not $Restart -and $isCurrentBuild) {
-      # Ensure no legacy port 3000 RABOPNIK instance is causing WhatsApp session conflict
+      # Ensure no legacy port 3000 instance is causing WhatsApp session conflict
       if ([int]$port -ne 3000) { Stop-GatewayOnPort -TargetPort 3000 }
-      Write-Host "[RABOPNIK Gateway] Latest version (v$currentVersion) already running at $dashboardUrl (status: $($resp.connection))" -ForegroundColor Green
-      Write-Host '[RABOPNIK Gateway] Opening dashboard in your browser...' -ForegroundColor Cyan
+      Write-Host "[Gateway] Latest version (v$currentVersion) already running at $dashboardUrl (status: $($resp.connection))" -ForegroundColor Green
+      Write-Host '[Gateway] Opening dashboard in your browser...' -ForegroundColor Cyan
       Start-Process $dashboardUrl
       Start-Sleep -Seconds 2
       exit 0
     }
     if (-not $isCurrentBuild) {
-      Write-Host "[RABOPNIK Gateway] Older running server (v$($resp.version)) detected. Replacing with v$currentVersion..." -ForegroundColor Yellow
+      Write-Host "[Gateway] Older running server (v$($resp.version)) detected. Replacing with v$currentVersion..." -ForegroundColor Yellow
     } else {
-      Write-Host '[RABOPNIK Gateway] Restarting gateway...' -ForegroundColor Yellow
+      Write-Host '[Gateway] Restarting gateway...' -ForegroundColor Yellow
     }
     Stop-LegacyAndProjectGateways -ConfiguredPort ([int]$port)
   }
 } catch {
-  # Clean up any legacy or stray RABOPNIK node instance before starting so auth_info never conflicts
+  # Clean up any legacy or stray node instance before starting so auth_info never conflicts
   Stop-LegacyAndProjectGateways -ConfiguredPort ([int]$port)
 }
 
 Write-Host '======================================================' -ForegroundColor Cyan
-Write-Host '  RABOPNIK WhatsApp HTTP Gateway' -ForegroundColor Cyan
+Write-Host '  WhatsApp Gateway' -ForegroundColor Cyan
 Write-Host "  Dashboard: $dashboardUrl" -ForegroundColor Green
 Write-Host '  Close this window (or press Ctrl+C) to stop.' -ForegroundColor DarkGray
 Write-Host '======================================================' -ForegroundColor Cyan
@@ -244,7 +226,7 @@ Write-Host '======================================================' -ForegroundC
 node src/index.js --open
 $exitCode = $LASTEXITCODE
 if ($exitCode -ne 0) {
-  Write-Host "[RABOPNIK Gateway] Stopped with exit code $exitCode." -ForegroundColor Red
+  Write-Host "[Gateway] Stopped with exit code $exitCode." -ForegroundColor Red
   Read-Host 'Press Enter to close'
 }
 exit $exitCode

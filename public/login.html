@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · WhatsApp Gateway</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="auth-brand">WhatsApp Gateway</div>
+
+    <form id="passwordStep" class="hidden">
+      <h1 id="passwordTitle">Sign in</h1>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+      <label for="password" id="passwordLabel">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required />
+      <div id="confirmField" class="hidden">
+        <label for="confirmPassword">Confirm password</label>
+        <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="128" />
+      </div>
+      <button type="submit" class="primary" id="passwordSubmit">Continue</button>
+    </form>
+
+    <form id="codeStep" class="hidden">
+      <h1 id="codeTitle">Two-factor authentication</h1>
+      <div id="enrollBox" class="hidden">
+        <p>Scan this QR code with Google Authenticator.</p>
+        <img id="enrollQr" class="auth-qr" width="220" height="220" alt="Authenticator QR code" />
+        <p class="auth-secret">Setup key: <span class="mono" id="enrollSecret"></span></p>
+      </div>
+      <label for="code" id="codeLabel">6-digit code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="14" required />
+      <button type="submit" class="primary">Verify</button>
+      <button type="button" class="auth-link" id="recoveryToggle">Use a recovery code</button>
+    </form>
+
+    <section id="recoveryStep" class="hidden">
+      <h1>Recovery codes</h1>
+      <p>Save these codes now. They are shown only once. Each code signs you in once if you lose your phone.</p>
+      <pre id="recoveryCodes" class="auth-codes"></pre>
+      <button type="button" class="secondary" id="copyCodes">Copy</button>
+      <button type="button" class="primary" id="finish">I have saved them</button>
+    </section>
+
+    <p id="authError" class="auth-error" role="alert"></p>
+  </main>
+  <footer class="app-footer">© 2026 Developed by <a href="https://amanurrahmansany.github.io/Port/" target="_blank" rel="noopener noreferrer">AR-Sany</a></footer>
+  <script src="/assets/login.js" defer></script>
+</body>
+</html>

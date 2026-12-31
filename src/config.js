@@ -44,6 +44,9 @@ export function loadConfig(env = process.env) {
     schedulesFile: path.resolve((env.SCHEDULES_FILE || './data/schedules.json').trim()),
     queueStateFile: path.resolve((env.QUEUE_STATE_FILE || './data/message-queue.json').trim()),
     memberAddLogFile: path.resolve((env.MEMBER_ADD_LOG_FILE || './data/member-adds.json').trim()),
+    usersFile: path.resolve((env.USERS_FILE || './data/users.json').trim()),
+    auditLogFile: path.resolve((env.AUDIT_LOG_FILE || './logs/audit.jsonl').trim()),
+    sessionHours: parseIntWithMin(env.SESSION_HOURS, 12, 1),
     corsOrigins: (env.CORS_ORIGINS || '')
       .split(',')
       .map((s) => s.trim())

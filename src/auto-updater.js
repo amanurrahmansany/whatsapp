@@ -139,7 +139,7 @@ export function createAutoUpdater({
 
       status.state = 'installing';
       emit();
-      console.log(`[RABOPNIK Updater] New update v${status.latestVersion} detected. Installing automatically...`);
+      console.log(`[Updater] New update v${status.latestVersion} detected. Installing automatically...`);
       const launched = await applyUpdateFn(result);
       status.pid = launched?.pid || null;
       emit();

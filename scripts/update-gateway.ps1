@@ -21,7 +21,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $projectRoot
 
 if (-not $NonInteractive) {
-  $Host.UI.RawUI.WindowTitle = 'RABOPNIK WhatsApp Gateway - Updater'
+  $Host.UI.RawUI.WindowTitle = 'WhatsApp Gateway - Updater'
 }
 
 # Read configuration from .env if present
@@ -105,10 +105,10 @@ function Stop-GatewayOnPort([int]$TargetPort) {
         $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $procId" -ErrorAction SilentlyContinue
         $cmdLine = if ($cim) { [string]$cim.CommandLine } else { '' }
         if ($cmdLine -and $cmdLine -notmatch 'src[\\/]index\.js' -and $cmdLine -notmatch [regex]::Escape($projectRoot)) {
-          Write-Host "[RABOPNIK Updater] Port $TargetPort is used by another Node app (PID $procId); leaving it untouched." -ForegroundColor DarkGray
+          Write-Host "[Updater] Port $TargetPort is used by another Node app (PID $procId); leaving it untouched." -ForegroundColor DarkGray
           continue
         }
-        Write-Host "[RABOPNIK Updater] Stopping running gateway process (PID $procId)..." -ForegroundColor Yellow
+        Write-Host "[Updater] Stopping running gateway process (PID $procId)..." -ForegroundColor Yellow
         Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
         if (Get-Process -Id $procId -ErrorAction SilentlyContinue) {
           & taskkill /PID $procId /F /T 2>$null | Out-Null
@@ -125,13 +125,13 @@ function Stop-GatewayOnPort([int]$TargetPort) {
 }
 
 Write-Host '======================================================' -ForegroundColor Cyan
-Write-Host '  RABOPNIK WhatsApp Gateway — Safe Auto-Updater' -ForegroundColor Cyan
+Write-Host '  WhatsApp Gateway — Safe Auto-Updater' -ForegroundColor Cyan
 Write-Host "  Current version: v$currentVersion" -ForegroundColor Gray
 Write-Host '======================================================' -ForegroundColor Cyan
 
 function Invoke-GitUpdateFallback {
   if ((Test-Path (Join-Path $projectRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    Write-Host '[RABOPNIK Updater] Pulling latest updates via Git...' -ForegroundColor Cyan
+    Write-Host '[Updater] Pulling latest updates via Git...' -ForegroundColor Cyan
     Stop-GatewayOnPort -TargetPort ([int]$port)
     & git pull --ff-only
     if ($LASTEXITCODE -ne 0) { throw 'git pull failed.' }
@@ -140,7 +140,7 @@ function Invoke-GitUpdateFallback {
     } else {
       & npm install --omit=dev
     }
-    Write-Host '[RABOPNIK Updater] Updated via Git successfully!' -ForegroundColor Green
+    Write-Host '[Updater] Updated via Git successfully!' -ForegroundColor Green
     if ($Restart) {
       Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'launch-gateway.ps1')`" -Restart"
     }
@@ -159,7 +159,7 @@ if (-not $DownloadUrl) {
   } elseif ($effectiveRepo -and ($envToken -or -not (Test-Path (Join-Path $projectRoot '.git')))) {
     $headers = @{
       'Accept' = 'application/vnd.github+json'
-      'User-Agent' = 'RABOPNIK-WhatsApp-Gateway'
+      'User-Agent' = 'WhatsApp-Gateway'
       'X-GitHub-Api-Version' = '2022-11-28'
     }
     if ($envToken) { $headers['Authorization'] = "Bearer $envToken" }
@@ -190,7 +190,7 @@ if (-not $DownloadUrl) {
   } elseif (Invoke-GitUpdateFallback) {
     exit 0
   } else {
-    Write-Host '[RABOPNIK Updater] Set UPDATE_MANIFEST_URL or GITHUB_REPO in .env first.' -ForegroundColor Yellow
+    Write-Host '[Updater] Set UPDATE_MANIFEST_URL or GITHUB_REPO in .env first.' -ForegroundColor Yellow
     if ($BestEffort) { exit 0 }
     if (-not $NonInteractive) { Read-Host 'Press Enter to exit' }
     exit 1
@@ -198,21 +198,21 @@ if (-not $DownloadUrl) {
 }
 } catch {
   if ($BestEffort) {
-    Write-Host "[RABOPNIK Updater] Pre-launch check skipped: $($_.Exception.Message)" -ForegroundColor DarkGray
+    Write-Host "[Updater] Pre-launch check skipped: $($_.Exception.Message)" -ForegroundColor DarkGray
     exit 0
   }
   throw
 }
 
 if ($TargetVersion -and (Compare-SemVer $TargetVersion $currentVersion) -le 0) {
-  Write-Host "[RABOPNIK Updater] Files on disk are already on the latest version (v$currentVersion)." -ForegroundColor Green
+  Write-Host "[Updater] Files on disk are already on the latest version (v$currentVersion)." -ForegroundColor Green
   # If an older running server is still occupying the port, restart it into the latest version automatically!
   $urlHost = if ([string]::IsNullOrWhiteSpace($bindHost) -or $bindHost -eq '0.0.0.0' -or $bindHost -eq '::') { '127.0.0.1' } else { $bindHost }
   try {
     $liveHealth = Invoke-RestMethod -Uri "http://${urlHost}:${port}/api/health" -TimeoutSec 2 -ErrorAction Stop
     $diskBuild = (& node -e "import('./src/build-id.js').then(m => process.stdout.write(m.computeBuildId()))" 2>$null)
     if ($liveHealth.ok -and (($liveHealth.version -ne $currentVersion) -or ($diskBuild -and $liveHealth.buildId -ne $diskBuild))) {
-      Write-Host "[RABOPNIK Updater] Older server (v$($liveHealth.version)) was still running in memory. Restarting into v$currentVersion..." -ForegroundColor Yellow
+      Write-Host "[Updater] Older server (v$($liveHealth.version)) was still running in memory. Restarting into v$currentVersion..." -ForegroundColor Yellow
       Stop-GatewayOnPort -TargetPort ([int]$port)
       if (-not $BestEffort) {
         $launchScript = Join-Path $PSScriptRoot 'launch-gateway.ps1'
@@ -238,13 +238,13 @@ try {
   $extractDir = Join-Path $tempWork 'extracted'
   New-Item -ItemType Directory -Path $extractDir | Out-Null
 
-  $dlHeaders = @{ 'User-Agent' = 'RABOPNIK-WhatsApp-Gateway' }
+  $dlHeaders = @{ 'User-Agent' = 'WhatsApp-Gateway' }
   if ($envToken) { $dlHeaders['Authorization'] = "Bearer $envToken" }
   if ($IsApiAsset -or $DownloadUrl -match 'api\.github\.com/repos/.+/releases/assets/') {
     $dlHeaders['Accept'] = 'application/octet-stream'
   }
 
-  Write-Host "[RABOPNIK Updater] Downloading update v$TargetVersion..." -ForegroundColor Cyan
+  Write-Host "[Updater] Downloading update v$TargetVersion..." -ForegroundColor Cyan
   Invoke-WebRequest -Uri $DownloadUrl -Headers $dlHeaders -OutFile $zipFile -TimeoutSec 60
 
   [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $extractDir)
@@ -258,7 +258,7 @@ try {
     }
   }
   if (-not (Test-Path (Join-Path $sourceRoot 'src')) -or -not (Test-Path (Join-Path $sourceRoot 'package.json'))) {
-    throw 'Downloaded update archive does not contain valid RABOPNIK gateway files.'
+    throw 'Downloaded update archive does not contain valid gateway files.'
   }
 
   $oldLockHash = if (Test-Path (Join-Path $projectRoot 'package-lock.json')) {
@@ -285,11 +285,7 @@ try {
     'package.json',
     'package-lock.json',
     'playwright.config.js',
-    'README.md',
-    'Create-Desktop-Shortcut.bat',
-    'Setup-RABOPNIK-WhatsApp.bat',
-    'Start-RABOPNIK-WhatsApp.bat',
-    'Update-RABOPNIK-WhatsApp.bat'
+    'README.md'
   )
   foreach ($f in $safeFiles) {
     $srcF = Join-Path $sourceRoot $f
@@ -303,14 +299,14 @@ try {
   } else { '' }
 
   if ($oldLockHash -ne $newLockHash -or -not (Test-Path (Join-Path $projectRoot 'node_modules'))) {
-    Write-Host '[RABOPNIK Updater] Updating npm packages...' -ForegroundColor Cyan
+    Write-Host '[Updater] Updating npm packages...' -ForegroundColor Cyan
     & npm ci --omit=dev
     if ($LASTEXITCODE -ne 0) {
       & npm install --omit=dev
     }
   }
 
-  Write-Host "[RABOPNIK Updater] Successfully updated to v$TargetVersion! (WhatsApp login & saved data preserved)" -ForegroundColor Green
+  Write-Host "[Updater] Successfully updated to v$TargetVersion! (WhatsApp login & saved data preserved)" -ForegroundColor Green
 
   if ($Restart) {
     $launchScript = Join-Path $PSScriptRoot 'launch-gateway.ps1'
@@ -323,6 +319,6 @@ try {
 }
 
 if (-not $NonInteractive -and -not $Restart) {
-  Write-Host 'You can now start RABOPNIK WhatsApp Gateway using Start-RABOPNIK-WhatsApp.bat.' -ForegroundColor Cyan
+  Write-Host 'You can now start WhatsApp Gateway with: npm run open' -ForegroundColor Cyan
   Read-Host 'Press Enter to finish'
 }

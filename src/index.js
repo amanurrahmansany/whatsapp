@@ -1,3 +1,5 @@
+import { AuditLog } from './audit.js';
+import { AuthService } from './auth.js';
 import { createAutoUpdater, spawnWindowsUpdater } from './auto-updater.js';
 import { listenWithPortFallback, openInBrowser, resolveDashboardUrl } from './browser.js';
 import { loadConfig } from './config.js';
@@ -62,8 +64,8 @@ async function main() {
     }
   });
 
-  if (config.host !== '127.0.0.1' && config.host !== 'localhost' && config.host !== '::1' && !config.apiKey) {
-    console.warn(`[RABOPNIK Security Warning] Server is bound to ${config.host} without API_KEY configured!`);
+  if (config.host !== '127.0.0.1' && config.host !== 'localhost' && config.host !== '::1') {
+    console.warn(`[Security Warning] Server is bound to ${config.host} over plain HTTP. Use HTTPS or an SSH tunnel so passwords are not sent in clear text.`);
   }
 
   const notesStore = new GroupNotesStore(config.notesFile);
@@ -87,7 +89,13 @@ async function main() {
     memberAddQueue,
     applyUpdateFn: spawnWindowsUpdater,
   });
-  const app = createApp({ gateway, queue, config, notesStore, scheduler, memberAddQueue, autoUpdater });
+  const auth = new AuthService({
+    usersFile: config.usersFile,
+    sessionTtlMs: config.sessionHours * 60 * 60 * 1000,
+  });
+  const audit = new AuditLog({ file: config.auditLogFile });
+  await Promise.all([auth.load(), audit.load()]);
+  const app = createApp({ auth, audit, gateway, queue, config, notesStore, scheduler, memberAddQueue, autoUpdater });
 
   const { server, port: boundPort } = await listenWithPortFallback(app, {
     port: config.port,
@@ -95,21 +103,22 @@ async function main() {
   });
   const dashboardUrl = resolveDashboardUrl({ host: config.host, port: boundPort });
   if (boundPort !== config.port) {
-    console.warn(`[RABOPNIK Gateway] Port ${config.port} is busy, automatically switched to ${dashboardUrl}`);
+    console.warn(`[Gateway] Port ${config.port} is busy, automatically switched to ${dashboardUrl}`);
   }
-  console.log(`[RABOPNIK Gateway] HTTP REST API listening at ${dashboardUrl}`);
-  console.log(`[RABOPNIK Gateway] Open ${dashboardUrl} in your browser to scan QR & monitor status.`);
+  console.log(`[Gateway] HTTP REST API listening at ${dashboardUrl}`);
+  console.log(`[Gateway] Open ${dashboardUrl} in your browser to scan QR & monitor status.`);
   if (shouldOpenBrowser) {
     openInBrowser(dashboardUrl);
   }
 
   const shutdown = async (signal) => {
-    console.log(`\n[RABOPNIK Gateway] Received ${signal}, shutting down cleanly...`);
+    console.log(`\n[Gateway] Received ${signal}, shutting down cleanly...`);
     autoUpdater.stop();
     scheduler.stop();
     await memberAddQueue.stop();
     await queue.drain();
     await gateway.stop();
+    await audit.flush();
     app.closeStreams?.();
     server.closeAllConnections?.();
     server.close(() => {
@@ -127,6 +136,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('[RABOPNIK Gateway] Fatal startup error:', err);
+  console.error('[Gateway] Fatal startup error:', err);
   process.exit(1);
 });

@@ -6,7 +6,7 @@ import globals from 'globals';
 import { renderDashboardHtml } from '../src/ui.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const html = renderDashboardHtml({ apiKeyRequired: false });
+const html = renderDashboardHtml();
 if (!html.includes('/assets/styles.css') || !html.includes('/assets/app.js')) {
   throw new Error('public/index.html must reference /assets/styles.css and /assets/app.js');
 }

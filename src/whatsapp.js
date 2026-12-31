@@ -693,7 +693,7 @@ export class WhatsAppGateway {
     this.hadRegisteredSession = Boolean(state?.creds?.registered);
     const version = await this._resolveVersion();
     if (version) {
-      console.log(`[RABOPNIK WhatsApp] Using WA Web version ${version.join('.')}`);
+      console.log(`[WhatsApp] Using WA Web version ${version.join('.')}`);
     }
 
     const sock = this.socketFactory({
@@ -980,7 +980,7 @@ export class WhatsAppGateway {
         this.qrDataUrl = dataUrl;
         this.qrBuffer = buffer;
         if (this.printTerminalQr && terminalStr) {
-          console.log('\n[RABOPNIK WhatsApp] Scan QR code with WhatsApp -> Linked Devices:\n');
+          console.log('\n[WhatsApp] Scan QR code with WhatsApp -> Linked Devices:\n');
           console.log(terminalStr);
         }
       } catch (err) {
@@ -1000,7 +1000,7 @@ export class WhatsAppGateway {
       this.user = this.sock?.user
         ? { id: this.sock.user.id, name: this.sock.user.name || null }
         : null;
-      console.log(`[RABOPNIK WhatsApp] Connected as ${this.user?.id || 'unknown'}`);
+      console.log(`[WhatsApp] Connected as ${this.user?.id || 'unknown'}`);
       await this._resolveStoredLids().catch(() => {});
       this._emitUpdate('connected');
       if (!this.listsStore.isSyncedOnce() && typeof this.sock?.resyncAppState === 'function') {
@@ -1038,13 +1038,13 @@ export class WhatsAppGateway {
         this._emitUpdate('logged_out');
         if (!this.stopped && this.hadRegisteredSession && this.loggedOutAutoResets < 1) {
           this.loggedOutAutoResets += 1;
-          console.warn('[RABOPNIK WhatsApp] Previous session was logged out. Clearing auth_info to generate a fresh QR...');
+          console.warn('[WhatsApp] Previous session was logged out. Clearing auth_info to generate a fresh QR...');
           this.sock = null;
           await fs.rm(this.authDir, { recursive: true, force: true }).catch(() => {});
           this._scheduleReconnect(1500);
           return;
         }
-        console.warn('[RABOPNIK WhatsApp] Session logged out. Click "Generate New QR" / "Logout Session" to scan a new QR.');
+        console.warn('[WhatsApp] Session logged out. Click "Generate New QR" / "Logout Session" to scan a new QR.');
         return;
       }
 
@@ -1056,10 +1056,10 @@ export class WhatsAppGateway {
         this._emitUpdate('disconnected');
         if (!this.stopped && this.conflictReconnects <= 3) {
           const conflictDelayMs = Math.min(60000, 15000 * this.conflictReconnects);
-          console.warn(`[RABOPNIK WhatsApp] Connection replaced (conflict #${this.conflictReconnects}). Retrying in ${conflictDelayMs}ms — stop any duplicate gateway instance.`);
+          console.warn(`[WhatsApp] Connection replaced (conflict #${this.conflictReconnects}). Retrying in ${conflictDelayMs}ms — stop any duplicate gateway instance.`);
           this._scheduleReconnect(conflictDelayMs);
         } else {
-          console.error('[RABOPNIK WhatsApp] Repeated session conflict detected; paused auto-reconnect to avoid ping-pong loop.');
+          console.error('[WhatsApp] Repeated session conflict detected; paused auto-reconnect to avoid ping-pong loop.');
         }
         return;
       }
@@ -1076,7 +1076,7 @@ export class WhatsAppGateway {
     this._clearReconnectTimer();
     const delayMs = overrideDelayMs ?? Math.min(30000, 2000 * 2 ** Math.min(this.reconnectAttempts, 4));
     this.reconnectAttempts += 1;
-    console.warn(`[RABOPNIK WhatsApp] Connection closed (${this.lastError || 'unknown'}). Reconnecting in ${delayMs}ms...`);
+    console.warn(`[WhatsApp] Connection closed (${this.lastError || 'unknown'}). Reconnecting in ${delayMs}ms...`);
     this.reconnectTimer = setTimeout(() => {
       if (!this.stopped) {
         this.start().catch((err) => {
@@ -1344,7 +1344,7 @@ export class WhatsAppGateway {
     const preview = extractIncomingPreview(msg);
     if (!preview.text) {
       if (msg.key.fromMe && msg.messageStubType === 2) {
-        console.warn(`[RABOPNIK WhatsApp] Phone-sent message ${msg.key.id || ''} in ${msg.key.remoteJid || 'unknown'} arrived as CIPHERTEXT (waiting for phone retry).`);
+        console.warn(`[WhatsApp] Phone-sent message ${msg.key.id || ''} in ${msg.key.remoteJid || 'unknown'} arrived as CIPHERTEXT (waiting for phone retry).`);
       }
       return null;
     }
@@ -1430,7 +1430,7 @@ export class WhatsAppGateway {
       }
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
         if (lastErr) {
-          console.warn(`[RABOPNIK Media] Failed to download ${mediaType || 'media'} (${msgId}): ${lastErr?.message || lastErr}`);
+          console.warn(`[Media] Failed to download ${mediaType || 'media'} (${msgId}): ${lastErr?.message || lastErr}`);
         }
         return null;
       }
@@ -1452,7 +1452,7 @@ export class WhatsAppGateway {
       this._emitUpdate('chat');
       return updated;
     } catch (err) {
-      console.warn(`[RABOPNIK Media] Failed to download ${mediaType || 'media'} (${msgId}): ${err?.message || err}`);
+      console.warn(`[Media] Failed to download ${mediaType || 'media'} (${msgId}): ${err?.message || err}`);
       return null;
     } finally {
       this._mediaDownloadInFlight.delete(lockKey);
@@ -1493,7 +1493,7 @@ export class WhatsAppGateway {
         downloaded: false,
         unavailable: true,
         message: stored,
-        info: 'এই পুরোনো মিডিয়াটি লোকাল ক্যাশে নেই — নতুন মিডিয়া অটো ডাউনলোড হবে, অথবা Settings > New QR রিলিংক করলে সাম্প্রতিক ছবি/ভিডিও সিঙ্ক হয়ে যাবে।',
+        info: 'This media is no longer stored.',
       };
     }
     const updated = await this._downloadAndAttachMedia(canonicalJid, rawMsg, {
@@ -1506,7 +1506,7 @@ export class WhatsAppGateway {
       return {
         downloaded: false,
         message: stored,
-        info: 'WhatsApp সার্ভার থেকে মিডিয়া ডাউনলোড করা যায়নি (ফাইলটি অনেক পুরোনো বা ৩৫ MB এর বড় হতে পারে)।',
+        info: 'Could not download this media from WhatsApp (too old or larger than 35 MB).',
       };
     }
     return { downloaded: true, message: updated };
@@ -1917,7 +1917,7 @@ export class WhatsAppGateway {
         requested: false,
         needsAnchor: true,
         jid: canonicalJid,
-        message: 'এই চ্যাটে কোনো অ্যাঙ্কর মেসেজ নেই — নতুন মেসেজ এলে বা Settings > New QR রিলিংক করলে পুরো হিস্ট্রি সিঙ্ক হবে।',
+        message: 'No message to load history from.',
       };
     }
     if (typeof this.sock?.fetchMessageHistory !== 'function') {

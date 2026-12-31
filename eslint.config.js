@@ -45,20 +45,6 @@ export default [
     },
   },
   {
-    files: ['cloudflare-worker/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: {
-        ...globals.serviceworker,
-      },
-    },
-    rules: {
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
-      'semi': ['error', 'always'],
-    },
-  },
-  {
     files: ['public/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',

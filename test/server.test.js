@@ -280,17 +280,17 @@ test('HTTP API queues single & bulk messages, validates atomically, and checks n
     const htmlRes = await fetch(`${ctx.baseUrl}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
-    assert.match(html, /RABOPNIK WhatsApp HTTP Gateway/);
-    assert.match(html, /Check for Updates/);
-    assert.match(html, /Send to Selected Groups/);
-    assert.match(html, /Save Delay Settings/);
+    assert.match(html, /WhatsApp Gateway/);
+    assert.match(html, /Sending limits/);
+    assert.match(html, /id="tab-broadcast"/);
+    assert.match(html, /Sending limits/);
     assert.match(html, /Select All/);
-    assert.match(html, /Copy All Names/);
+    assert.match(html, /Copy group names/);
     assert.match(html, /Edit Note/);
-    assert.match(html, /Check WhatsApp/);
-    assert.match(html, /Recent Delivery Status|Delivery Status/);
+    assert.match(html, /checkSingleNumber/);
+    assert.match(html, /id="recentJobsList"/);
     assert.match(html, /type="file" multiple/);
-    assert.match(html, /Start Safe Add to Selected Group/);
+    assert.match(html, /id="startAddMembersBtn"/);
 
     // Invalid bulk item rejects whole batch before queueing anything
     const badBulk = await fetch(`${ctx.baseUrl}/api/send-bulk`, {

@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
+import { describeRequest } from './audit.js';
+import { createAuthRouter, readSessionToken } from './auth-routes.js';
 import { buildAutoGroups } from './auto-groups.js';
 import { spawnWindowsUpdater } from './auto-updater.js';
 import { computeBuildId } from './build-id.js';
@@ -15,6 +17,7 @@ import { saveRuntimeSettings } from './settings.js';
 import { renderDashboardHtml } from './ui.js';
 import { checkForUpdates, parseGitHubRepo, readPackageMeta } from './updater.js';
 
+const LOGIN_HTML_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/login.html');
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
@@ -91,6 +94,14 @@ function isOriginAllowed(origin, req, configuredOrigins) {
     return configuredOrigins.includes(normalizedOrigin);
   }
   return LOOPBACK_ORIGIN_RE.test(normalizedOrigin);
+}
+
+/** Stricter than the CORS list: a cookie is sent from any port on this host, so other local pages are refused. */
+function isSameOriginRequest(req) {
+  const fetchSite = req.get('sec-fetch-site');
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
+  const origin = req.get('origin');
+  return !origin || origin === `http://${req.get('host')}` || origin === `https://${req.get('host')}`;
 }
 
 function parseOptionalDelayOverrides(body = {}) {
@@ -248,7 +259,9 @@ function parseAddMembersPayload(body, config) {
 
 /**
  * Create the Express HTTP app exposing the WhatsApp REST API and localhost QR UI.
- * @param {{ gateway: object, queue: object, config: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
+ * With `auth` set, every API route needs a signed-in session or the API key. Without it (tests, embedding)
+ * only the API key is checked.
+ * @param {{ gateway: object, queue: object, config: object, auth?: object, audit?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
  */
 export function createApp({
   gateway,
@@ -272,6 +285,8 @@ export function createApp({
   autoUpdater = null,
   checkUpdatesFn = checkForUpdates,
   applyUpdateFn = spawnWindowsUpdater,
+  auth = null,
+  audit = null,
 }) {
   const app = express();
   const sseClosers = new Set();
@@ -310,6 +325,20 @@ export function createApp({
       },
     })(req, res, next),
   );
+  app.use('/api', (req, res, next) => {
+    if (!audit || !MUTATING_METHODS.has(req.method)) return next();
+    const pathname = req.originalUrl.split('?')[0];
+    res.on('finish', () => {
+      const custom = res.locals.audit;
+      if (custom === null || (!custom && !req.actor)) return;
+      const entry = custom || describeRequest(req.method, pathname, req.body);
+      if (!entry) return;
+      audit.record({ actor: req.actor, ip: req.ip, ok: res.statusCode < 400, ...entry });
+    });
+    return next();
+  });
+  // Sign-in bodies are tiny; do not accept large uploads from visitors who are not signed in.
+  app.use('/api/auth', express.json({ limit: '16kb' }));
   app.use(express.json({ limit: '120mb' }));
   app.use('/assets', express.static(PUBLIC_DIR, {
     maxAge: 0,
@@ -319,6 +348,20 @@ export function createApp({
   }));
 
   const createAuthMiddleware = ({ allowQuery = false } = {}) => (req, res, next) => {
+    if (auth) {
+      const user = auth.getSessionUser(readSessionToken(req));
+      if (user) {
+        if (MUTATING_METHODS.has(req.method) && !isSameOriginRequest(req)) {
+          return res.status(403).json({ error: 'Forbidden: cross-origin state changes are not allowed.' });
+        }
+        req.user = user;
+        req.actor = user.username;
+        return next();
+      }
+      if (!config.apiKey || !extractApiKey(req, { allowQuery })) {
+        return res.status(401).json({ error: 'Sign in required.' });
+      }
+    }
     if (!config.apiKey) return next();
     if (authFailLimiter.isBlocked(req.ip)) {
       return res.status(429).json({ error: 'Too many failed authentication attempts. Wait 60 seconds.' });
@@ -326,17 +369,46 @@ export function createApp({
     const provided = extractApiKey(req, { allowQuery });
     if (!provided || !safeEquals(provided, config.apiKey)) {
       authFailLimiter.consume(req.ip);
+      if (provided && audit) {
+        res.locals.audit = null;
+        audit.record({ actor: 'API key', action: 'API key rejected', detail: `${req.method} ${req.path}`, ip: req.ip, ok: false });
+      }
       return res.status(401).json({ error: 'Unauthorized: missing or invalid API key.' });
     }
+    req.actor = 'API key';
     return next();
   };
   const requireApiKey = createAuthMiddleware();
   const requireSseApiKey = createAuthMiddleware({ allowQuery: true });
 
-  app.get('/', (_req, res) => {
+  const isSignedIn = (req) => Boolean(auth?.getSessionUser(readSessionToken(req)));
+
+  app.get('/', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.type('html').send(renderDashboardHtml({ apiKeyRequired: Boolean(config.apiKey), buildId }));
+    if (auth && !isSignedIn(req)) return res.redirect('/login');
+    return res.type('html').send(renderDashboardHtml({ buildId }));
   });
+
+  if (auth) {
+    app.get('/login', (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (isSignedIn(req)) return res.redirect('/');
+      return res.sendFile(LOGIN_HTML_PATH);
+    });
+
+    // Account pages need a person: the API key cannot manage users or read the audit log.
+    const requireSession = (req, res, next) => requireApiKey(req, res, (err) => {
+      if (err) return next(err);
+      if (!req.user) return res.status(403).json({ error: 'Sign in with a user account.' });
+      return next();
+    });
+    const requireAdmin = (req, res, next) => requireSession(req, res, (err) => {
+      if (err) return next(err);
+      if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access required.' });
+      return next();
+    });
+    app.use('/api', createAuthRouter({ auth, audit, requireSession, requireAdmin }));
+  }
 
   app.get('/favicon.ico', (_req, res) => {
     res.status(204).end();
@@ -385,8 +457,13 @@ export function createApp({
     let closed = false;
     let pushTimer = null;
 
+    const sessionToken = req.user ? readSessionToken(req) : '';
     const sendSnapshot = async () => {
       if (closed) return;
+      if (sessionToken && !auth.getSessionUser(sessionToken)) {
+        closeStream();
+        return;
+      }
       try {
         const conn = gateway.getStatus();
         const qrState = conn.status === 'qr' && typeof gateway.getQr === 'function' ? gateway.getQr() : null;

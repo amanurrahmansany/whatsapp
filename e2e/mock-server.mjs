@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { AuditLog } from '../src/audit.js';
+import { AuthService } from '../src/auth.js';
 import { ChatStore, extractOutgoingPreview } from '../src/chat-store.js';
 import { loadConfig } from '../src/config.js';
 import { toBaileysMessageContent } from '../src/media.js';
@@ -10,8 +12,9 @@ import { GroupNotesStore } from '../src/notes.js';
 import { MessageQueue } from '../src/queue.js';
 import { MessageScheduler } from '../src/scheduler.js';
 import { createApp } from '../src/server.js';
+import { totpCode } from '../src/totp.js';
 
-export async function startE2EServer({ connected = true, includeCorporateList = false } = {}) {
+export async function startE2EServer({ connected = true, includeCorporateList = false, signedIn = true } = {}) {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-e2e-'));
   let isConn = connected;
   const sent = [];
@@ -372,6 +375,8 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     MAX_DELAY_MS: '0',
     DAILY_LIMIT: '500',
     SETTINGS_FILE: path.join(tmpDir, 'settings.json'),
+    USERS_FILE: path.join(tmpDir, 'users.json'),
+    AUDIT_LOG_FILE: path.join(tmpDir, 'audit.jsonl'),
     NOTES_FILE: path.join(tmpDir, 'group-notes.json'),
     SCHEDULES_FILE: path.join(tmpDir, 'schedules.json'),
     MEMBER_ADD_LOG_FILE: path.join(tmpDir, 'member-adds.json'),
@@ -400,7 +405,15 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     sleepFn: async () => {},
   });
 
-  const app = createApp({ gateway, queue, config, notesStore, scheduler, memberAddQueue });
+  const auth = new AuthService({ usersFile: config.usersFile });
+  const audit = new AuditLog({ file: config.auditLogFile });
+  let sessionToken = '';
+  if (signedIn) {
+    const { ticket, secret } = await auth.setup({ username: 'admin', password: 'e2e-password' });
+    sessionToken = (await auth.verify({ ticket, code: totpCode(secret), ip: '127.0.0.1' })).token;
+  }
+
+  const app = createApp({ auth, audit, gateway, queue, config, notesStore, scheduler, memberAddQueue });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -409,6 +422,11 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
   return {
     baseUrl,
     gateway,
+    /** Open the dashboard already signed in. */
+    async open(page) {
+      await page.context().addCookies([{ name: 'rabopnik_session', value: sessionToken, url: baseUrl }]);
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    },
     async close() {
       scheduler.stop();
       await memberAddQueue.stop();
@@ -416,6 +434,7 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
       app.closeStreams?.();
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
+      await audit.flush();
       await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };

@@ -89,7 +89,7 @@ export async function checkForUpdates({
 
   if (updateManifestUrl) {
     const res = await fetchFn(updateManifestUrl, {
-      headers: { Accept: 'application/json', 'User-Agent': 'RABOPNIK-WhatsApp-Gateway' },
+      headers: { Accept: 'application/json', 'User-Agent': 'WhatsApp-Gateway' },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
@@ -128,7 +128,7 @@ export async function checkForUpdates({
 
   const headers = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'RABOPNIK-WhatsApp-Gateway',
+    'User-Agent': 'WhatsApp-Gateway',
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (githubToken) {

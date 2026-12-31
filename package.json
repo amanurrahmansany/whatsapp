@@ -1,7 +1,7 @@
 {
   "name": "rabopnik-whatsapp-gateway",
   "version": "1.2.17",
-  "description": "Self-hosted free WhatsApp HTTP REST API gateway and automation studio for RABOPNIK.",
+  "description": "Self-hosted free WhatsApp HTTP REST API gateway and automation studio.",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
@@ -9,6 +9,7 @@
     "open": "node src/index.js --open",
     "dev": "node --watch src/index.js",
     "test": "node --test test/*.test.js",
+    "reset-user": "node scripts/reset-user.mjs",
     "lint": "eslint . && node scripts/check-ui-script.mjs",
     "lint:fix": "eslint . --fix",
     "test:e2e": "playwright test",

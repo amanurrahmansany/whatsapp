@@ -231,9 +231,9 @@ test('installLibsignalLogFilter suppresses libsignal SessionEntry dumps unless d
   fakeConsole.info('Closing session:', { registrationId: 123 });
   fakeConsole.info('Opening session:', { registrationId: 456 });
   fakeConsole.warn('Closing open session in favor of incoming prekey bundle');
-  fakeConsole.warn('[RABOPNIK WhatsApp] Normal warning');
+  fakeConsole.warn('[WhatsApp] Normal warning');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][1], '[RABOPNIK WhatsApp] Normal warning');
+  assert.equal(calls[0][1], '[WhatsApp] Normal warning');
 
   restore();
   fakeConsole.info('Closing session:', { registrationId: 789 });

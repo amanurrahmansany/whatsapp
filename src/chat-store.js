@@ -133,7 +133,7 @@ export function extractOutgoingPreview(content) {
 
 /**
  * Persistent, bounded per-chat conversation & media cache store backing
- * RABOPNIK Full WhatsApp Desktop Mode (inline images, PDFs, voice notes,
+ * Full WhatsApp Desktop Mode (inline images, PDFs, voice notes,
  * quoted replies, forwards, and emoji reactions).
  */
 export class ChatStore {
