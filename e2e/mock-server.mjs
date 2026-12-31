@@ -13,6 +13,7 @@ import { MessageLog } from '../src/message-log.js';
 import { GroupNotesStore } from '../src/notes.js';
 import { MessageQueue } from '../src/queue.js';
 import { MessageScheduler } from '../src/scheduler.js';
+import { TemplateStore } from '../src/templates.js';
 import { createApp } from '../src/server.js';
 import { totpCode } from '../src/totp.js';
 
@@ -423,7 +424,7 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     sessionToken = (await auth.verify({ ticket, code: totpCode(secret), ip: '127.0.0.1' })).token;
   }
 
-  const app = createApp({ auth, audit, messageLog, gateway, queue, config, notesStore, scheduler, memberAddQueue });
+  const app = createApp({ auth, audit, messageLog, templates: new TemplateStore({ db }), gateway, queue, config, notesStore, scheduler, memberAddQueue });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();

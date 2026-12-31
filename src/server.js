@@ -14,6 +14,7 @@ import { GroupNotesStore } from './notes.js';
 import { normalizeGroupJid, normalizePhoneToJid } from './phone.js';
 import { MessageScheduler } from './scheduler.js';
 import { saveRuntimeSettings } from './settings.js';
+import { createTemplateRouter } from './templates.js';
 import { renderDashboardHtml } from './ui.js';
 import { checkForUpdates, parseGitHubRepo, readPackageMeta } from './updater.js';
 
@@ -268,7 +269,7 @@ function parseAddMembersPayload(body, config) {
  * With `auth` set, every API route needs a signed-in session or the API key. Without it (tests, embedding)
  * only the API key is checked.
  * With `accounts` set, each admin has a WhatsApp account of their own. Otherwise `gateway` and `queue` serve everyone.
- * @param {{ gateway?: object, queue?: object, accounts?: import('./accounts.js').AccountManager, config: object, auth?: object, audit?: object, messageLog?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
+ * @param {{ gateway?: object, queue?: object, accounts?: import('./accounts.js').AccountManager, config: object, auth?: object, audit?: object, messageLog?: object, templates?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
  */
 export function createApp({
   gateway = null,
@@ -284,6 +285,7 @@ export function createApp({
   auth = null,
   audit = null,
   messageLog = null,
+  templates = null,
 }) {
   const app = express();
   const sseClosers = new Set();
@@ -430,7 +432,8 @@ export function createApp({
       if (err) return next(err);
       return masterOnly(req, res, next);
     });
-    app.use('/api', createAuthRouter({ auth, audit, accounts, requireSession, requireMaster }));
+    app.use('/api', createAuthRouter({ auth, audit, accounts, templates, requireSession, requireMaster }));
+    if (templates) app.use('/api', createTemplateRouter({ auth, templates, requireSession, requireAdmin }));
     if (accounts) registerMasterRoutes(app, { auth, accounts, requireMaster, routerOf });
 
     if (messageLog) {

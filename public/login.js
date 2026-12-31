@@ -105,6 +105,17 @@ byId('copyCodes').addEventListener('click', async () => {
   }
 });
 
+for (const eye of document.querySelectorAll('.auth-eye')) {
+  eye.addEventListener('click', () => {
+    const input = byId(eye.dataset.shows);
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    input.focus();
+  });
+}
+
 byId('finish').addEventListener('click', () => window.location.replace('/'));
 
 async function start() {

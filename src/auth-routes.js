@@ -34,7 +34,7 @@ function cookieOptions(req) {
  * Routes for signing in, managing users and reading the audit log.
  * Handlers set `res.locals.audit`; the audit middleware in server.js writes it.
  */
-export function createAuthRouter({ auth, audit, accounts = null, requireSession, requireMaster }) {
+export function createAuthRouter({ auth, audit, accounts = null, templates = null, requireSession, requireMaster }) {
   const router = express.Router();
   const handle = (fn) => async (req, res, next) => {
     try {
@@ -170,6 +170,7 @@ export function createAuthRouter({ auth, audit, accounts = null, requireSession,
   router.delete('/users/:id', requireMaster, handle(async (req, res) => {
     res.locals.audit = { action: 'User deleted', detail: targetName(req.params.id) };
     const user = await auth.deleteUser(req.params.id);
+    templates?.removeAccount(user.id);
     await accounts?.close(user.id, { erase: true });
     res.json({ user });
   }));

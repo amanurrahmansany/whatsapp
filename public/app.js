@@ -10,6 +10,7 @@ const TAB_TITLES = {
   'member-add': 'Add members',
   scheduler: 'Schedule',
   queue: 'Queue',
+  templates: 'Templates',
   inbox: 'New message',
   audit: 'Audit log',
   users: 'Users',
@@ -304,6 +305,7 @@ function switchTab(tabId) {
     renderDirectChatCanvas();
   }
   if (tabId === 'queue') void refreshQueues();
+  if (tabId === 'templates') void showTemplates();
   if (tabId === 'dashboard') void loadDashboard();
   if (tabId === 'master') void loadMasterPanel();
   if (tabId === 'sentlog') void loadSentLog(0);
@@ -5871,6 +5873,162 @@ async function apiJson(url, method = 'GET', body = undefined) {
   return data;
 }
 
+// --- Theme ---
+
+function showThemeName() {
+  // The button names the look it switches to.
+  document.getElementById('themeLabel').textContent = document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode';
+}
+
+function toggleTheme() {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  showThemeName();
+  try {
+    localStorage.setItem('wa_theme', theme);
+  } catch {
+    // Storage is blocked; the choice lasts until the page is reloaded.
+  }
+}
+
+// --- Message templates ---
+
+let templateData = { canEdit: false, templates: [] };
+let editedTemplate = null;
+let templateTarget = '';
+
+async function loadTemplates() {
+  templateData = await apiJson('/api/templates');
+}
+
+/** Everybody but the master only gets the templates of one admin, so the name would be the same everywhere. */
+function templateOwnerName(template) {
+  return templateData.accounts ? template.owner : '';
+}
+
+async function showTemplates() {
+  const msg = document.getElementById('templatesMsg');
+  try {
+    await loadTemplates();
+    msg.textContent = '';
+  } catch (err) {
+    msg.textContent = 'Could not load templates: ' + err.message;
+    return;
+  }
+  const { accounts = [], canEdit } = templateData;
+  const ownerEl = document.getElementById('templateOwner');
+  const chosen = ownerEl.value;
+  ownerEl.replaceChildren(new Option('All admins', ''), ...accounts.map((a) => new Option(a.username, a.id)));
+  ownerEl.value = accounts.some((a) => a.id === chosen) ? chosen : '';
+  ownerEl.classList.toggle('hidden', accounts.length === 0);
+  document.getElementById('newTemplateBtn').classList.toggle('hidden', !canEdit);
+  renderTemplates();
+}
+
+function renderTemplates() {
+  const owner = document.getElementById('templateOwner').value;
+  const shown = templateData.templates.filter((t) => !owner || t.account === owner);
+  document.getElementById('templateGrid').replaceChildren(...shown.map((template) => {
+    const card = document.createElement('article');
+    card.className = 'template-card';
+    appendText(card, 'h3', '', template.name);
+    appendText(card, 'div', 'template-text', template.text).title = template.text;
+    const foot = document.createElement('div');
+    foot.className = 'template-foot';
+    appendText(foot, 'span', 'muted', templateOwnerName(template));
+    if (templateData.canEdit) {
+      addQueueButton(foot, 'Edit', 'secondary', () => openTemplateDialog(template));
+      addQueueButton(foot, 'Delete', 'danger', () => deleteTemplate(template));
+    }
+    card.appendChild(foot);
+    return card;
+  }));
+  document.getElementById('templatesMsg').textContent = shown.length === 0 ? 'No templates.' : '';
+}
+
+function openTemplateDialog(template = null) {
+  editedTemplate = template;
+  const { accounts = [] } = templateData;
+  document.getElementById('templateDialogTitle').textContent = template ? 'Edit template' : 'New template';
+  document.getElementById('templateAccountField').classList.toggle('hidden', Boolean(template) || accounts.length === 0);
+  const accountEl = document.getElementById('templateAccount');
+  accountEl.replaceChildren(...accounts.map((a) => new Option(a.username, a.id)));
+  if (accounts.length > 0) accountEl.value = document.getElementById('templateOwner').value || currentUser.id;
+  document.getElementById('templateName').value = template?.name || '';
+  document.getElementById('templateText').value = template?.text || '';
+  document.getElementById('templateMsg').textContent = '';
+  document.getElementById('templateDialog').showModal();
+  document.getElementById('templateName').focus();
+}
+
+async function saveTemplate(event) {
+  event.preventDefault();
+  const body = { name: document.getElementById('templateName').value, text: document.getElementById('templateText').value };
+  try {
+    if (editedTemplate) await apiJson('/api/templates/' + encodeURIComponent(editedTemplate.id), 'PUT', body);
+    else await apiJson('/api/templates', 'POST', { ...body, account: document.getElementById('templateAccount').value || undefined });
+  } catch (err) {
+    document.getElementById('templateMsg').textContent = err.message;
+    return;
+  }
+  document.getElementById('templateDialog').close();
+  await showTemplates();
+}
+
+async function deleteTemplate(template) {
+  if (!confirm('Delete the template "' + template.name + '"?')) return;
+  try {
+    await apiJson('/api/templates/' + encodeURIComponent(template.id), 'DELETE');
+  } catch (err) {
+    alert('Could not delete: ' + err.message);
+    return;
+  }
+  await showTemplates();
+}
+
+/** Choose a template for the message field with this id. */
+async function openTemplatePicker(targetId) {
+  templateTarget = targetId;
+  document.getElementById('templateSearch').value = '';
+  document.getElementById('templatePickList').textContent = 'Loading...';
+  document.getElementById('templatePicker').showModal();
+  try {
+    await loadTemplates();
+    renderTemplatePicker();
+  } catch (err) {
+    document.getElementById('templatePickList').textContent = 'Could not load templates: ' + err.message;
+  }
+}
+
+function renderTemplatePicker() {
+  const needle = document.getElementById('templateSearch').value.trim().toLowerCase();
+  const shown = templateData.templates.filter((t) => [t.name, t.text, templateOwnerName(t)].some((v) => v.toLowerCase().includes(needle)));
+  const list = document.getElementById('templatePickList');
+  if (shown.length === 0) {
+    list.textContent = 'No templates.';
+    return;
+  }
+  list.replaceChildren(...shown.map((template) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'template-pick';
+    const owner = templateOwnerName(template);
+    appendText(btn, 'strong', '', template.name + (owner ? ' (' + owner + ')' : ''));
+    appendText(btn, 'span', 'template-text', template.text);
+    btn.addEventListener('click', () => insertTemplate(template.text));
+    return btn;
+  }));
+}
+
+/** Put the text at the cursor and keep what is already written. */
+function insertTemplate(text) {
+  document.getElementById('templatePicker').close();
+  const field = document.getElementById(templateTarget);
+  field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.focus();
+}
+
 const ROLE_NAMES = { master: 'Master', admin: 'Admin', operator: 'Operator' };
 
 async function loadCurrentUser() {
@@ -6265,6 +6423,7 @@ window.addEventListener('pagehide', () => {
 restoreUiAndCacheSynchronously();
 void loadCurrentUser();
 initScheduleDefaults();
+showThemeName();
 if (activeTab !== 'chats' && activeTab !== 'users' && !ADMIN_TABS.has(activeTab)) {
   switchTab(activeTab);
 } else {

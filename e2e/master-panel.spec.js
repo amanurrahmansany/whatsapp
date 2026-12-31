@@ -8,6 +8,7 @@ import { AppDb } from '../src/app-db.js';
 import { AuthService } from '../src/auth.js';
 import { loadConfig } from '../src/config.js';
 import { MessageLog } from '../src/message-log.js';
+import { TemplateStore } from '../src/templates.js';
 import { createApp } from '../src/server.js';
 import { totpCode } from '../src/totp.js';
 
@@ -49,7 +50,7 @@ test('the master manages broadcasts and schedules of every admin and assigns ope
       createdBy: username,
     });
   }
-  const app = createApp({ accounts, config, auth, messageLog });
+  const app = createApp({ accounts, config, auth, messageLog, templates: new TemplateStore({ db }) });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -95,6 +96,38 @@ test('the master manages broadcasts and schedules of every admin and assigns ope
     await page.locator('.master-account', { hasText: 'karim' }).getByRole('button', { name: 'Delete' }).click();
     await expect(page.locator('#masterPending')).toHaveText('1');
 
+    // Templates: the master writes one for rahim and uses it in a broadcast. Text that is already there stays.
+    await page.locator('.nav-btn[data-tab="templates"]').click();
+    await expect(page.locator('#templatesMsg')).toHaveText('No templates.');
+    await page.locator('#newTemplateBtn').click();
+    await page.locator('#templateAccount').selectOption({ label: 'rahim' });
+    await page.locator('#templateName').fill('Bill');
+    await page.locator('#templateText').fill('Your bill is ready <b>today</b>');
+    await page.locator('#templateDialog').getByRole('button', { name: 'Save' }).click();
+    const card = page.locator('.template-card');
+    await expect(card).toContainText('<b>today</b>');
+    await expect(card).toContainText('rahim');
+    await card.getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#templateName').fill('Bill reminder');
+    await page.locator('#templateDialog').getByRole('button', { name: 'Save' }).click();
+    await expect(card).toContainText('Bill reminder');
+    await page.locator('#templateOwner').selectOption({ label: 'karim' });
+    await expect(card).toHaveCount(0);
+    await page.locator('.nav-btn[data-tab="broadcast"]').click();
+    await page.locator('#groupMsgInput').fill('Hello! ');
+    await page.locator('#tab-broadcast').getByRole('button', { name: 'Templates' }).click();
+    await page.locator('#templateSearch').fill('REMINDER');
+    await page.locator('.template-pick').click();
+    await expect(page.locator('#groupMsgInput')).toHaveValue('Hello! Your bill is ready <b>today</b>');
+    await expect(page.locator('#groupCharCount')).not.toHaveText('0 chars');
+
+    // The chosen look stays after a reload.
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.locator('#themeBtn').click();
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('#themeLabel')).toHaveText('Dark mode');
+
     // Users: karim becomes an operator of rahim. The master account itself cannot be changed.
     await page.locator('.nav-btn[data-tab="users"]').click();
     const row = (name) => page.locator('#userRows tr', { has: page.locator('td.strong', { hasText: name }) });
@@ -125,6 +158,18 @@ test('the master manages broadcasts and schedules of every admin and assigns ope
     expect((await fetch(`${url}/api/auth/me`, { headers: rahimCookie })).status).toBe(401);
     await expect(auth.login({ username: 'rahim', password: 'some-password', ip: 'test' })).rejects.toThrow();
     expect((await auth.login({ username: 'rahim', password: 'brand-new-password', ip: 'test' })).ticket).toBeTruthy();
+
+    // karim, now an operator, sees the templates of rahim without buttons to change them.
+    const login = await auth.login({ username: 'karim', password: 'some-password', ip: 'test' });
+    const operator = await auth.verify({ ticket: login.ticket, code: totpCode(login.secret), ip: 'test' });
+    const context = await page.context().browser().newContext();
+    await context.addCookies([{ name: 'rabopnik_session', value: operator.token, url }]);
+    const operatorPage = await context.newPage();
+    await operatorPage.goto(url);
+    await operatorPage.locator('.nav-btn[data-tab="templates"]').click();
+    await expect(operatorPage.locator('.template-card')).toContainText('Bill reminder');
+    await expect(operatorPage.locator('#tab-templates').getByRole('button')).toHaveCount(0);
+    await context.close();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => window.switchTab('master'));

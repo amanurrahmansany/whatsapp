@@ -5,6 +5,10 @@ import { inTransaction, openDatabase } from './sqlite.js';
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS imports (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS templates (
+    id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS templates_by_account ON templates (account);
   CREATE TABLE IF NOT EXISTS sent (
     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, account TEXT, user TEXT NOT NULL, source TEXT NOT NULL, recipient TEXT NOT NULL,
     name TEXT NOT NULL, text TEXT NOT NULL, media_kind TEXT, media_name TEXT, ok INTEGER NOT NULL, error TEXT NOT NULL
@@ -17,7 +21,7 @@ const SCHEMA = `
 `;
 
 /**
- * The database shared by all accounts: users, the sent log and the audit log.
+ * The database shared by all accounts: users, message templates, the sent log and the audit log.
  * Without a file it lives in memory only.
  */
 export class AppDb {

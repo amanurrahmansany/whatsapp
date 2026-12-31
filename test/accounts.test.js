@@ -9,6 +9,7 @@ import { AppDb } from '../src/app-db.js';
 import { AuthService } from '../src/auth.js';
 import { loadConfig } from '../src/config.js';
 import { MessageLog } from '../src/message-log.js';
+import { TemplateStore } from '../src/templates.js';
 import { createApp } from '../src/server.js';
 import { totpCode } from '../src/totp.js';
 
@@ -120,7 +121,7 @@ async function setUp() {
       },
     });
     await accounts.start();
-    const app = createApp({ accounts, config, auth, messageLog });
+    const app = createApp({ accounts, config, auth, messageLog, templates: new TemplateStore({ db }) });
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const call = async (method, url, body, headers) => {
@@ -408,6 +409,50 @@ test('every message an operator writes ends with their signature', async () => {
     assert.equal(await change({ message: 'Soon', repeat: 'daily' }), 'Soon');
     assert.equal(await change({ message: 'Later' }), signed('Later'));
     assert.equal(await change({ repeat: 'weekly' }), signed('Later'));
+  } finally {
+    await cleanUp();
+  }
+});
+
+test('templates belong to one admin; operators only read them and the master changes any', async () => {
+  const { boot, cleanUp } = await setUp();
+  const { auth, signIn } = await boot();
+  try {
+    const master = await signIn(await auth.setup({ username: 'master', password: 'master-password' }));
+    const addUser = async (username, role, adminId) => {
+      const { json } = await master('POST', '/api/users', { username, password: 'some-password', role, adminId });
+      return { id: json.user.id, call: await signIn(await auth.login({ username, password: 'some-password', ip: 'test' })) };
+    };
+    const rahim = await addUser('rahim', 'admin');
+    const karim = await addUser('karim', 'admin');
+    const helper = await addUser('helper', 'operator', rahim.id);
+    const names = async (call) => (await call('GET', '/api/templates')).json.templates.map((t) => `${t.owner}: ${t.name}`);
+
+    const bill = (await rahim.call('POST', '/api/templates', { name: ' Bill ', text: 'Your bill is ready', account: karim.id })).json.template;
+    assert.deepEqual([bill.account, bill.name, bill.updatedBy], [rahim.id, 'Bill', 'rahim'], 'an admin cannot choose another account');
+    const down = (await master('POST', '/api/templates', { name: 'Line down', text: 'We are working on it', account: karim.id })).json.template;
+    assert.deepEqual(await names(rahim.call), ['rahim: Bill']);
+    assert.deepEqual(await names(helper.call), ['rahim: Bill']);
+    assert.deepEqual(await names(karim.call), ['karim: Line down']);
+    assert.deepEqual(await names(master), ['rahim: Bill', 'karim: Line down']);
+    assert.equal((await helper.call('GET', '/api/templates')).json.canEdit, false);
+    assert.equal((await rahim.call('GET', '/api/templates')).json.accounts, undefined);
+
+    const input = { name: 'Bill', text: 'Changed' };
+    for (const [method, url] of [['POST', '/api/templates'], ['PUT', `/api/templates/${bill.id}`], ['DELETE', `/api/templates/${bill.id}`]]) {
+      assert.equal((await helper.call(method, url, input)).status, 403, method);
+    }
+    for (const method of ['PUT', 'DELETE']) assert.equal((await rahim.call(method, `/api/templates/${down.id}`, input)).status, 404, method);
+    for (const bad of [{ name: '', text: 'x' }, { name: 'x', text: ' ' }, { name: 'x'.repeat(81), text: 'x' }, { name: 'x', text: 5 }]) {
+      assert.equal((await rahim.call('POST', '/api/templates', bad)).status, 400);
+    }
+    assert.equal((await master('POST', '/api/templates', { ...input, account: helper.id })).status, 400);
+    assert.equal((await master('PUT', `/api/templates/${bill.id}`, input)).json.template.text, 'Changed');
+    assert.equal((await master('DELETE', `/api/templates/${down.id}`)).status, 200);
+    assert.deepEqual(await names(karim.call), []);
+
+    await master('DELETE', `/api/users/${rahim.id}`);
+    assert.deepEqual(await names(master), [], 'templates go with their admin');
   } finally {
     await cleanUp();
   }

@@ -8,6 +8,7 @@ import { loadConfig } from './config.js';
 import { MessageLog } from './message-log.js';
 import { createApp } from './server.js';
 import { loadRuntimeSettings } from './settings.js';
+import { TemplateStore } from './templates.js';
 import { installLibsignalLogFilter } from './whatsapp.js';
 
 async function main() {
@@ -50,7 +51,7 @@ async function main() {
     memberAddQueue: accounts,
     applyUpdateFn: spawnWindowsUpdater,
   });
-  const app = createApp({ auth, audit, messageLog, accounts, config, autoUpdater });
+  const app = createApp({ auth, audit, messageLog, templates: new TemplateStore({ db }), accounts, config, autoUpdater });
 
   const { server, port: boundPort } = await listenWithPortFallback(app, {
     port: config.port,
