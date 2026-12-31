@@ -1,0 +1,10 @@
+engine/.env
+engine/data/
+engine/auth_info/
+engine/logs/
+engine/node_modules/
+*.log
+engine/public/*.html
+
+engine/test-results/
+engine/playwright-report/
