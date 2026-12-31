@@ -294,8 +294,28 @@ test('WhatsAppGateway syncs labels/lists, merges communities, and clears lists o
     assert.equal(comm?.isCommunity, true);
     assert.equal(comm?.isAdmin, true);
 
-    await gateway.logout();
+    const events = [];
+    gateway.subscribe((event) => events.push(event));
+    gateway.chatStore.recordMessage({ jid: '8801700000001@s.whatsapp.net', messageId: 'm1', text: 'secret', timestamp: Date.now() });
+    gateway.recentMessages = [{ text: 'secret' }];
+    assert.ok(gateway.chatStore.listChats().length > 0);
+    // Unlinked from the phone.
+    fakeSock.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: { error: Object.assign(new Error('Logged out'), { output: { statusCode: 401 } }) },
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(events.includes('account_removed'));
     assert.deepEqual(gateway.getLists(), []);
+    assert.deepEqual(gateway.getCachedGroups(), []);
+    assert.deepEqual(gateway.chatStore.listChats(), []);
+    assert.deepEqual(gateway.recentMessages, []);
+
+    gateway.recentMessages = [{ text: 'secret' }];
+    gateway.lastGroupsSnapshot = groups;
+    await gateway.logout();
+    assert.deepEqual(gateway.getCachedGroups(), []);
+    assert.deepEqual(gateway.recentMessages, []);
   } finally {
     await gateway.stop();
     await fs.rm(authDir, { recursive: true, force: true });

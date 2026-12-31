@@ -45,6 +45,7 @@ export function loadConfig(env = process.env) {
     queueStateFile: path.resolve((env.QUEUE_STATE_FILE || './data/message-queue.json').trim()),
     memberAddLogFile: path.resolve((env.MEMBER_ADD_LOG_FILE || './data/member-adds.json').trim()),
     usersFile: path.resolve((env.USERS_FILE || './data/users.json').trim()),
+    databaseFile: path.resolve((env.DATABASE_FILE || path.join(path.dirname((env.USERS_FILE || './data/users.json').trim()), 'gateway.db')).trim()),
     auditLogFile: path.resolve((env.AUDIT_LOG_FILE || './logs/audit.jsonl').trim()),
     messageLogFile: path.resolve((env.MESSAGE_LOG_FILE || './logs/sent-messages.jsonl').trim()),
     sessionHours: parseIntWithMin(env.SESSION_HOURS, 12, 1),

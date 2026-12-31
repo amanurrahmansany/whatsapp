@@ -20,6 +20,12 @@ import { checkForUpdates, parseGitHubRepo, readPackageMeta } from './updater.js'
 const LOGIN_HTML_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/login.html');
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const MAX_QUEUES_SHOWN = 200;
+const MAX_QUEUE_MESSAGES_SHOWN = 500;
+const QUEUE_MESSAGE_ORDER = ['sending', 'queued', 'failed', 'sent'];
+/** What the master sees of other accounts. Chats and single messages stay private; the API key is the master's own. */
+const MASTER_SOURCES = ['Broadcast', 'Schedule', 'Bulk', 'API'];
+const MASTER_SCHEDULES_DONE = 20;
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 
 function safeEquals(a, b) {
@@ -261,27 +267,17 @@ function parseAddMembersPayload(body, config) {
  * Create the Express HTTP app exposing the WhatsApp REST API and localhost QR UI.
  * With `auth` set, every API route needs a signed-in session or the API key. Without it (tests, embedding)
  * only the API key is checked.
- * @param {{ gateway: object, queue: object, config: object, auth?: object, audit?: object, messageLog?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
+ * With `accounts` set, each admin has a WhatsApp account of their own. Otherwise `gateway` and `queue` serve everyone.
+ * @param {{ gateway?: object, queue?: object, accounts?: import('./accounts.js').AccountManager, config: object, auth?: object, audit?: object, messageLog?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
  */
 export function createApp({
-  gateway,
-  queue,
+  gateway = null,
+  queue = null,
   config,
-  notesStore = new GroupNotesStore(config.notesFile),
-  scheduler = new MessageScheduler({
-    schedulesFile: config.schedulesFile,
-    queue,
-    isReadyFn: () => gateway.isConnected(),
-  }),
-  memberAddQueue = new MemberAddQueue({
-    gateway,
-    logFile: config.memberAddLogFile,
-    minDelayMs: config.memberAddMinDelayMs ?? 15000,
-    maxDelayMs: config.memberAddMaxDelayMs ?? 30000,
-    dailyLimit: config.memberAddDailyLimit ?? 250,
-    cooldownEvery: config.memberAddCooldownEvery ?? 5,
-    cooldownMs: config.memberAddCooldownMs ?? 45000,
-  }),
+  accounts = null,
+  notesStore = undefined,
+  scheduler = undefined,
+  memberAddQueue = undefined,
   autoUpdater = null,
   checkUpdatesFn = checkForUpdates,
   applyUpdateFn = spawnWindowsUpdater,
@@ -300,8 +296,6 @@ export function createApp({
   const pkgMeta = readPackageMeta();
   const authFailLimiter = createSlidingRateLimiter({ maxAttempts: 30, windowMs: 60_000 });
   const pairCodeLimiter = createSlidingRateLimiter({ maxAttempts: 12, windowMs: 60_000 });
-  const parseMediaList = (body) =>
-    parseMediaListPayload(body, { allowPrivateUrls: Boolean(config.allowPrivateMediaUrls) });
 
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -382,32 +376,29 @@ export function createApp({
   const requireApiKey = createAuthMiddleware();
   const requireSseApiKey = createAuthMiddleware({ allowQuery: true });
 
-  // Operators send messages. The WhatsApp account, its limits and the shared queue belong to admins.
-  const isOperator = (req) => Boolean(req.user && req.user.role !== 'admin');
+  // Operators work for an admin, but linking WhatsApp is up to the admin.
   const blockOperators = (req, res, next) => {
-    if (isOperator(req)) return res.status(403).json({ error: 'Admin access required.' });
+    if (req.user?.role === 'operator') return res.status(403).json({ error: 'Admin access required.' });
     return next();
   };
-  /** Operators see only what they sent or scheduled themselves. `null` means no filter. */
-  const ownerFilter = (req) => (isOperator(req) ? req.user.username : null);
-  const canUseSchedule = async (req) => {
-    const owner = ownerFilter(req);
-    return !owner || (await scheduler.list({ createdBy: owner })).some((s) => s.id === req.params.id);
+  // Sending limits and updates.
+  const masterOnly = (req, res, next) => {
+    if (req.user && req.user.role !== 'master') return res.status(403).json({ error: 'Master access required.' });
+    return next();
   };
-  const origin = (req, source) => ({ sentBy: req.actor || null, source: req.user ? source : 'API' });
-
-  /** Send right away (not through the queue) and note the outcome in the message log. */
-  const sendNow = async (req, source, { jid, text = '', media = null }, send) => {
-    const { sentBy, source: from } = origin(req, source);
-    const entry = { user: sentBy, source: from, to: jid, name: gateway.getChatName?.(jid), text, media };
-    try {
-      const result = await send();
-      messageLog?.record(entry);
-      return result;
-    } catch (err) {
-      messageLog?.record({ ...entry, ok: false, error: err.message });
-      throw err;
+  const accountRoutes = {
+    config, auth, messageLog, autoUpdater, requireApiKey, requireSseApiKey, blockOperators, masterOnly, sseClosers, pairCodeLimiter,
+  };
+  const routers = new WeakMap();
+  const routerOf = (account) => {
+    if (!routers.has(account)) {
+      const router = express.Router();
+      registerAccountRoutes(router, {
+        ...accountRoutes, ...account, saveLimits: (limits) => accounts.applyLimits(limits),
+      });
+      routers.set(account, router);
     }
+    return routers.get(account);
   };
 
   const isSignedIn = (req) => Boolean(auth?.getSessionUser(readSessionToken(req)));
@@ -433,24 +424,40 @@ export function createApp({
     });
     const requireAdmin = (req, res, next) => requireSession(req, res, (err) => {
       if (err) return next(err);
-      if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access required.' });
-      return next();
+      return blockOperators(req, res, next);
     });
-    app.use('/api', createAuthRouter({ auth, audit, requireSession, requireAdmin }));
+    const requireMaster = (req, res, next) => requireSession(req, res, (err) => {
+      if (err) return next(err);
+      return masterOnly(req, res, next);
+    });
+    app.use('/api', createAuthRouter({ auth, audit, accounts, requireSession, requireMaster }));
+    if (accounts) registerMasterRoutes(app, { auth, accounts, requireMaster, routerOf });
 
     if (messageLog) {
       const readDays = (req) => ([1, 7, 30].includes(Number(req.query.days)) ? Number(req.query.days) : 7);
-      app.get('/api/overview', requireAdmin, (req, res) => {
-        const { pending, dailySent, dailyLimit } = queue.getStats();
-        res.json({
-          ...messageLog.overview({ days: readDays(req), usernames: auth.listUsers().map((u) => u.username) }),
-          queue: { pending, dailySent, dailyLimit },
-        });
+      /** An admin sees everything sent from their own account. The master sees every account, but no chats. */
+      const reportScope = (user) => (user.role === 'master' ? { sources: MASTER_SOURCES } : { account: user.id });
+      const usernamesFor = (user) => auth.listUsers()
+        .filter((u) => user.role === 'master' || u.id === user.id || u.adminId === user.id)
+        .map((u) => u.username);
+      app.get('/api/overview', requireAdmin, async (req, res, next) => {
+        try {
+          let stats = queue;
+          if (accounts) stats = req.user.role === 'master' ? accounts : (await accounts.getForUser(req.user)).queue;
+          const { pending, dailySent, dailyLimit } = stats.getStats();
+          return res.json({
+            ...messageLog.overview({ days: readDays(req), usernames: usernamesFor(req.user), ...reportScope(req.user) }),
+            queue: { pending, dailySent, dailyLimit },
+          });
+        } catch (err) {
+          return next(err);
+        }
       });
       app.get('/api/sent-messages', requireAdmin, (req, res) => {
         const text = (name) => (typeof req.query[name] === 'string' ? req.query[name] : '');
         res.json({
           ...messageLog.list({
+            ...reportScope(req.user),
             user: text('user'),
             source: text('source'),
             result: text('result'),
@@ -459,7 +466,7 @@ export function createApp({
             offset: Math.max(0, Number.parseInt(text('offset'), 10) || 0),
             limit: Math.min(200, Math.max(1, Number.parseInt(text('limit'), 10) || 50)),
           }),
-          users: [...new Set([...auth.listUsers().map((u) => u.username), ...messageLog.senders()])].sort(),
+          users: [...new Set([...usernamesFor(req.user), ...messageLog.senders(reportScope(req.user))])].sort(),
         });
       });
     }
@@ -470,12 +477,14 @@ export function createApp({
   });
 
   app.get('/api/health', (_req, res) => {
-    const conn = gateway.getStatus();
+    const connection = accounts
+      ? (accounts.isAnyConnected() ? 'connected' : 'disconnected')
+      : gateway.getStatus().status;
     res.json({
       ok: true,
       version: pkgMeta.version,
       buildId,
-      connection: conn.status,
+      connection,
       features: [
         'send',
         'send-bulk',
@@ -503,6 +512,231 @@ export function createApp({
     });
   });
 
+  if (accounts) {
+    // From here on, a request reaches only the WhatsApp account that its sender works with.
+    app.use((req, res, next) => {
+      if (!req.path.startsWith('/api/')) return next();
+      return requireSseApiKey(req, res, async (authError) => {
+        if (authError) return next(authError);
+        try {
+          // The same address has different content for each person.
+          res.vary('Cookie');
+          const account = await (req.user ? accounts.getForUser(req.user) : accounts.getForApiKey());
+          return routerOf(account)(req, res, next);
+        } catch (err) {
+          return next(err);
+        }
+      });
+    });
+  } else {
+    registerAccountRoutes(app, { ...accountRoutes, gateway, queue, notesStore, scheduler, memberAddQueue });
+  }
+
+  app.get('/api/version', requireApiKey, (_req, res) => {
+    const configuredRepo = parseGitHubRepo(config.githubRepo || pkgMeta.repositoryRepo);
+    return res.json({
+      ok: true,
+      name: pkgMeta.name,
+      version: pkgMeta.version,
+      buildId,
+      githubRepo: configuredRepo || null,
+      updateConfigured: Boolean(configuredRepo || config.updateManifestUrl),
+      autoUpdate: config.autoUpdate !== false,
+      autoUpdater: autoUpdater ? autoUpdater.getStatus() : null,
+    });
+  });
+
+  app.post('/api/update/check', requireApiKey, masterOnly, async (_req, res, next) => {
+    try {
+      const result = await checkUpdatesFn({
+        currentVersion: pkgMeta.version,
+        githubRepo: config.githubRepo,
+        githubToken: config.githubToken,
+        updateManifestUrl: config.updateManifestUrl,
+      });
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/update/apply', requireApiKey, masterOnly, async (_req, res, next) => {
+    try {
+      const status = await checkUpdatesFn({
+        currentVersion: pkgMeta.version,
+        githubRepo: config.githubRepo,
+        githubToken: config.githubToken,
+        updateManifestUrl: config.updateManifestUrl,
+      });
+      if (!status.configured) {
+        return res.status(400).json({ error: 'GitHub repository is not configured in .env (GITHUB_REPO).' });
+      }
+      if (!status.updateAvailable) {
+        return res.json({
+          ok: true,
+          updating: false,
+          status,
+          message: `Already running the latest version (v${status.currentVersion}).`,
+        });
+      }
+      const launched = await applyUpdateFn(status);
+      return res.status(202).json({
+        ok: true,
+        updating: true,
+        status,
+        pid: launched?.pid || null,
+        message: 'Update process started. Gateway will restart automatically shortly.',
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.use((err, _req, res, _next) => {
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request payload is too large (max ~50 MB attachment).' });
+    }
+    const status = err?.statusCode || 500;
+    return res.status(status).json({ error: err?.message || 'Internal server error.' });
+  });
+
+  return app;
+}
+
+/**
+ * The master panel: broadcasts and schedules of every admin, and the same actions the admins have for them.
+ * Nothing here gives access to chats.
+ */
+function registerMasterRoutes(app, { auth, accounts, requireMaster, routerOf }) {
+  app.get('/api/master/accounts', requireMaster, async (_req, res, next) => {
+    try {
+      const users = auth.listUsers();
+      const admins = users.filter((user) => user.role !== 'operator');
+      const list = await Promise.all(admins.map(async ({ id, username, disabled }) => {
+        const { queue, scheduler } = disabled ? {} : await accounts.view(id);
+        const schedules = (await scheduler?.list()) || [];
+        const isDone = (schedule) => schedule.status === 'completed';
+        return {
+          id,
+          username,
+          disabled,
+          whatsapp: accounts.describe(id),
+          operators: users.filter((user) => user.adminId === id).map((user) => user.username),
+          queues: (queue?.listGroups() || []).filter((group) => MASTER_SOURCES.includes(group.source)).slice(0, MAX_QUEUES_SHOWN),
+          schedules: [...schedules.filter((s) => !isDone(s)), ...schedules.filter(isDone).slice(-MASTER_SCHEDULES_DONE)]
+            .map((schedule) => ({ ...schedule, targets: schedule.targets.slice(0, 3), targetCount: schedule.targets.length })),
+        };
+      }));
+      return res.json({ accounts: list });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  /** Hand a request to the routes of the chosen account, as if its admin had sent it. */
+  const passOn = (label) => async (req, res, next) => {
+    try {
+      const { userId, id } = req.params;
+      const owner = auth.listUsers().find((user) => user.id === userId);
+      if (!owner) return res.status(404).json({ error: 'User not found.' });
+      const account = await accounts.view(userId);
+      if (label === 'queue') {
+        const group = account.queue.listGroups().find((g) => g.id === id);
+        if (!group || !MASTER_SOURCES.includes(group.source)) {
+          return res.status(404).json({ error: 'This queue is finished or was deleted.' });
+        }
+      } else {
+        res.locals.audit = {
+          action: { PUT: 'Schedule edited', POST: 'Schedule run', DELETE: 'Schedule deleted' }[req.method],
+          detail: `Account of ${owner.username}`,
+        };
+      }
+      req.url = req.url.replace(`/api/master/accounts/${userId}/`, '/api/');
+      return routerOf(account)(req, res, next);
+    } catch (err) {
+      return next(err);
+    }
+  };
+  const base = '/api/master/accounts/:userId';
+  app.get(`${base}/queue/:id/messages`, requireMaster, passOn('queue'));
+  app.post(['pause', 'resume', 'first'].map((action) => `${base}/queue/:id/${action}`), requireMaster, passOn('queue'));
+  app.put([`${base}/queue/:id`, `${base}/queue/:id/messages/:jobId`], requireMaster, passOn('queue'));
+  app.delete([`${base}/queue/:id`, `${base}/queue/:id/messages/:jobId`], requireMaster, passOn('queue'));
+  app.put(`${base}/schedules/:id`, requireMaster, passOn('schedule'));
+  app.post(`${base}/schedules/:id/run`, requireMaster, passOn('schedule'));
+  app.delete(`${base}/schedules/:id`, requireMaster, passOn('schedule'));
+}
+
+/**
+ * Messages of an operator end with "--BR_<username>". Signatures already at the end are replaced, so editing
+ * a message does not repeat them and nobody can sign as someone else.
+ * An empty text stays empty, unless a file is sent that can carry a caption.
+ */
+function signText(user, text, media = null) {
+  if (user?.role !== 'operator') return text;
+  const words = text.split(/(\s+)/);
+  while (words.length > 0 && (!words.at(-1).trim() || /^--BR_/i.test(words.at(-1)))) words.pop();
+  const written = words.join('');
+  if (!written && (!media || media.kind === 'audio')) return '';
+  return `${written}${written ? '\n' : ''}--BR_${user.username}`;
+}
+
+/** Everything that works with one WhatsApp account: connection, chats, sending, queue, schedules and groups. */
+function registerAccountRoutes(app, {
+  gateway,
+  queue,
+  config,
+  auth,
+  messageLog,
+  autoUpdater,
+  requireApiKey,
+  requireSseApiKey,
+  blockOperators,
+  masterOnly,
+  sseClosers,
+  pairCodeLimiter,
+  userId = null,
+  notesStore = new GroupNotesStore(config.notesFile),
+  scheduler = new MessageScheduler({
+    schedulesFile: config.schedulesFile,
+    queue,
+    isReadyFn: () => gateway.isConnected(),
+  }),
+  memberAddQueue = new MemberAddQueue({
+    gateway,
+    logFile: config.memberAddLogFile,
+    minDelayMs: config.memberAddMinDelayMs ?? 15000,
+    maxDelayMs: config.memberAddMaxDelayMs ?? 30000,
+    dailyLimit: config.memberAddDailyLimit ?? 250,
+    cooldownEvery: config.memberAddCooldownEvery ?? 5,
+    cooldownMs: config.memberAddCooldownMs ?? 45000,
+  }),
+  saveLimits = (limits) => {
+    Object.assign(config, { minDelayMs: limits.minDelayMs, maxDelayMs: limits.maxDelayMs, dailyLimit: limits.dailyLimit });
+    return saveRuntimeSettings(config.settingsFile, limits);
+  },
+}) {
+  const parseMediaList = (body) =>
+    parseMediaListPayload(body, { allowPrivateUrls: Boolean(config.allowPrivateMediaUrls) });
+  const origin = (req, source) => ({ sentBy: req.actor || null, source: req.user ? source : 'API' });
+
+  /** Send right away (not through the queue) and note the outcome in the message log. */
+  const sendNow = async (req, source, { jid, text = '', media = null }, send) => {
+    const { sentBy, source: from } = origin(req, source);
+    const entry = { account: userId, user: sentBy, source: from, to: jid, name: gateway.getChatName?.(jid), text, media };
+    try {
+      const result = await send();
+      messageLog?.record(entry);
+      return result;
+    } catch (err) {
+      messageLog?.record({ ...entry, ok: false, error: err.message });
+      throw err;
+    }
+  };
+
   app.get('/api/events', requireSseApiKey, async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -513,7 +747,6 @@ export function createApp({
     let pushTimer = null;
 
     const sessionToken = req.user ? readSessionToken(req) : '';
-    const owner = ownerFilter(req);
     const sendSnapshot = async () => {
       if (closed) return;
       if (sessionToken && !auth.getSessionUser(sessionToken)) {
@@ -525,14 +758,15 @@ export function createApp({
         const qrState = conn.status === 'qr' && typeof gateway.getQr === 'function' ? gateway.getQr() : null;
         const [memberAdd, schedules] = await Promise.all([
           memberAddQueue.getStatus(),
-          scheduler.list({ createdBy: owner }),
+          scheduler.list(),
         ]);
         const payload = {
           connection: conn,
-          qrDataUrl: (!owner && qrState?.qrDataUrl) || null,
+          qrDataUrl: (req.user?.role !== 'operator' && qrState?.qrDataUrl) || null,
           queue: queue.getStats(),
           inbox: typeof gateway.getInbox === 'function' ? gateway.getInbox(15) : [],
-          jobs: queue.listJobs({ limit: 15, sentBy: owner }),
+          jobs: queue.listJobs({ limit: 15 }),
+          queues: queue.listGroups().slice(0, MAX_QUEUES_SHOWN),
           memberAdd,
           schedules,
           update: autoUpdater ? autoUpdater.getStatus() : null,
@@ -647,23 +881,19 @@ export function createApp({
         ...(dailyLimit !== undefined ? { dailyLimit } : {}),
       });
 
-      config.minDelayMs = updated.minDelayMs;
-      config.maxDelayMs = updated.maxDelayMs;
-      config.dailyLimit = updated.dailyLimit;
-
-      await saveRuntimeSettings(config.settingsFile, updated);
+      await saveLimits(updated);
       return res.json({ ok: true, settings: updated });
     } catch (err) {
       return next(err);
     }
   };
 
-  app.post('/api/settings', requireApiKey, blockOperators, handleUpdateSettings);
-  app.put('/api/settings', requireApiKey, blockOperators, handleUpdateSettings);
+  app.post('/api/settings', requireApiKey, masterOnly, handleUpdateSettings);
+  app.put('/api/settings', requireApiKey, masterOnly, handleUpdateSettings);
 
   app.get('/api/qr', requireApiKey, (req, res) => {
     const qrState = gateway.getQr();
-    if (isOperator(req)) return res.json({ status: qrState.status, qr: null, qrDataUrl: null });
+    if (req.user?.role === 'operator') return res.json({ status: qrState.status, qr: null, qrDataUrl: null });
     return res.json({
       status: qrState.status,
       qr: qrState.qr,
@@ -682,14 +912,13 @@ export function createApp({
   app.post('/api/send', requireApiKey, async (req, res, next) => {
     try {
       const { phone, message = '', immediate = false, metadata = null } = req.body || {};
-      const cleanMessage = typeof message === 'string' ? message.trim() : '';
-
       let mediaItems = [];
       try {
         mediaItems = parseMediaList(req.body || {});
       } catch (err) {
         return res.status(400).json({ error: err.message });
       }
+      const cleanMessage = signText(req.user, typeof message === 'string' ? message.trim() : '', mediaItems[0]);
 
       if (mediaItems.length === 0 && !cleanMessage) {
         return res.status(400).json({ error: 'Provide either a non-empty "message" or at least one "media" attachment.' });
@@ -802,7 +1031,6 @@ export function createApp({
       if (!item || typeof item !== 'object') {
         return res.status(400).json({ error: `Item at index ${i} must be an object.` });
       }
-      const cleanMessage = typeof item.message === 'string' ? item.message.trim() : '';
       let itemMediaList = sharedMediaItems;
       const hasItemMedia =
         item.media !== undefined && item.media !== null
@@ -817,6 +1045,7 @@ export function createApp({
         }
       }
 
+      const cleanMessage = signText(req.user, typeof item.message === 'string' ? item.message.trim() : '', itemMediaList[0]);
       if (itemMediaList.length === 0 && !cleanMessage) {
         return res.status(400).json({ error: `Item at index ${i} must provide a "message" or "media".` });
       }
@@ -868,25 +1097,130 @@ export function createApp({
     const limit = Number.isNaN(rawLimit) ? 50 : Math.min(200, Math.max(1, rawLimit));
 
     res.json({
-      jobs: queue.listJobs({ status, batchId, limit, sentBy: ownerFilter(req) }),
+      jobs: queue.listJobs({ status, batchId, limit }),
       stats: queue.getStats(),
     });
   });
 
   app.get('/api/jobs/:id', requireApiKey, (req, res) => {
     const job = queue.getJob(req.params.id);
-    if (!job || (isOperator(req) && job.sentBy !== req.user.username)) {
+    if (!job) {
       return res.status(404).json({ error: 'Job not found.' });
     }
     return res.json({ job });
   });
 
-  app.post('/api/queue/pause', requireApiKey, blockOperators, (_req, res) => {
+  app.delete('/api/queue', requireApiKey, async (req, res, next) => {
+    try {
+      const deleted = await queue.clearQueued();
+      res.locals.audit = { action: 'Queued messages deleted', detail: `${deleted} message${deleted === 1 ? '' : 's'}` };
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/api/queue', requireApiKey, (_req, res) => {
+    res.json({ queues: queue.listGroups().slice(0, MAX_QUEUES_SHOWN) });
+  });
+
+  /** Loads `req.queueGroup`. */
+  const findQueue = (req, res, next) => {
+    req.queueGroup = queue.listGroups().find((group) => group.id === req.params.id);
+    if (!req.queueGroup) return res.status(404).json({ error: 'This queue is finished or was deleted.' });
+    return next();
+  };
+  const queueLabel = ({ source, sentBy, waiting }) => `${source || 'Message'} by ${sentBy || 'unknown'}, ${waiting} waiting`;
+
+  app.get('/api/queue/:id/messages', requireApiKey, findQueue, (req, res) => {
+    const jobs = queue.listGroupJobs(req.params.id)
+      .sort((a, b) => QUEUE_MESSAGE_ORDER.indexOf(a.status) - QUEUE_MESSAGE_ORDER.indexOf(b.status));
+    res.json({
+      total: jobs.length,
+      messages: jobs.slice(0, MAX_QUEUE_MESSAGES_SHOWN).map((job) => ({
+        id: job.id,
+        to: job.phone,
+        name: gateway.getChatName?.(job.jid) || job.metadata?.label || '',
+        message: job.message,
+        media: job.media,
+        status: job.status,
+        error: job.error,
+      })),
+    });
+  });
+
+  app.post('/api/queue/:id/pause', requireApiKey, findQueue, async (req, res, next) => {
+    try {
+      res.locals.audit = { action: 'One queue paused', detail: queueLabel(req.queueGroup) };
+      if (req.queueGroup.status !== 'paused') {
+        await queue.pauseGroup(req.params.id, { by: req.actor || null });
+      }
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/queue/:id/resume', requireApiKey, findQueue, async (req, res, next) => {
+    try {
+      res.locals.audit = { action: 'One queue resumed', detail: queueLabel(req.queueGroup) };
+      await queue.resumeGroup(req.params.id);
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/queue/:id/first', requireApiKey, findQueue, async (req, res, next) => {
+    try {
+      res.locals.audit = { action: 'Queue moved first', detail: queueLabel(req.queueGroup) };
+      await queue.moveGroupFirst(req.params.id);
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.put(['/api/queue/:id', '/api/queue/:id/messages/:jobId'], requireApiKey, findQueue, async (req, res, next) => {
+    try {
+      const { source, sentBy } = req.queueGroup;
+      res.locals.audit = { action: 'Queued messages edited', detail: `${source || 'Message'} by ${sentBy || 'unknown'}` };
+      if (typeof req.body?.message !== 'string') {
+        return res.status(400).json({ error: 'Field "message" must be text.' });
+      }
+      const edited = await queue.editQueued({
+        groupId: req.params.id,
+        jobId: req.params.jobId || null,
+        message: req.body.message.trim(),
+        sign: (text, media) => signText(req.user, text, media),
+      });
+      if (edited === 0) return res.status(409).json({ error: 'Too late to edit: already sent or being sent.' });
+      res.locals.audit.detail = `${edited} message${edited === 1 ? '' : 's'} (${res.locals.audit.detail})`;
+      return res.json({ ok: true, edited });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.delete(['/api/queue/:id', '/api/queue/:id/messages/:jobId'], requireApiKey, findQueue, async (req, res, next) => {
+    try {
+      const deleted = await queue.clearQueued({ groupId: req.params.id, jobId: req.params.jobId || null });
+      res.locals.audit = {
+        action: 'Queued messages deleted',
+        detail: `${deleted} of ${req.queueGroup.waiting} (${req.queueGroup.source || 'Message'} by ${req.queueGroup.sentBy || 'unknown'})`,
+      };
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/queue/pause', requireApiKey, (_req, res) => {
     const stats = typeof queue.pause === 'function' ? queue.pause() : queue.getStats();
     return res.json({ ok: true, stats });
   });
 
-  app.post('/api/queue/resume', requireApiKey, blockOperators, (_req, res) => {
+  app.post('/api/queue/resume', requireApiKey, (_req, res) => {
     const stats = typeof queue.resume === 'function' ? queue.resume() : queue.getStats();
     return res.json({ ok: true, stats });
   });
@@ -1372,7 +1706,6 @@ export function createApp({
         return res.status(400).json({ error: err.message });
       }
       const { message, replyToMessageId = null } = req.body || {};
-      const cleanMessage = typeof message === 'string' ? message.trim() : '';
       const cleanReplyId = typeof replyToMessageId === 'string' && replyToMessageId.trim() ? replyToMessageId.trim() : null;
       let parsedMedia = [];
       try {
@@ -1380,6 +1713,7 @@ export function createApp({
       } catch (err) {
         return res.status(400).json({ error: err.message });
       }
+      const cleanMessage = signText(req.user, typeof message === 'string' ? message.trim() : '', parsedMedia[0]);
       if (!cleanMessage && parsedMedia.length === 0) {
         return res.status(400).json({ error: 'Provide a non-empty "message" or at least one media attachment.' });
       }
@@ -1501,8 +1835,6 @@ export function createApp({
   app.post('/api/send-groups', requireApiKey, (req, res) => {
     const { groupIds, groups, message = '', metadata = null } = req.body || {};
     const rawIds = Array.isArray(groupIds) ? groupIds : groups;
-    const cleanMessage = typeof message === 'string' ? message.trim() : '';
-
     if (!Array.isArray(rawIds) || rawIds.length === 0) {
       return res.status(400).json({ error: 'Field "groupIds" must be a non-empty array.' });
     }
@@ -1517,6 +1849,7 @@ export function createApp({
       return res.status(400).json({ error: err.message });
     }
 
+    const cleanMessage = signText(req.user, typeof message === 'string' ? message.trim() : '', mediaItems[0]);
     if (mediaItems.length === 0 && !cleanMessage) {
       return res.status(400).json({ error: 'Provide either a non-empty "message" or at least one "media" attachment.' });
     }
@@ -1752,9 +2085,9 @@ export function createApp({
     }
   });
 
-  app.get('/api/schedules', requireApiKey, async (req, res, next) => {
+  app.get('/api/schedules', requireApiKey, async (_req, res, next) => {
     try {
-      const schedules = await scheduler.list({ createdBy: ownerFilter(req) });
+      const schedules = await scheduler.list();
       return res.json({ schedules });
     } catch (err) {
       return next(err);
@@ -1793,7 +2126,6 @@ export function createApp({
         return res.status(400).json({ error: 'Field "repeat" must be once, daily, weekly, or monthly.' });
       }
 
-      const cleanMessage = typeof message === 'string' ? message.trim() : '';
       let parsedMedia = [];
       try {
         parsedMedia = parseMediaList(req.body || {});
@@ -1801,6 +2133,7 @@ export function createApp({
         return res.status(400).json({ error: err.message });
       }
 
+      const cleanMessage = signText(req.user, typeof message === 'string' ? message.trim() : '', parsedMedia[0]);
       if (parsedMedia.length === 0 && !cleanMessage) {
         return res.status(400).json({ error: 'Provide either a non-empty "message" or at least one "media" attachment.' });
       }
@@ -1901,7 +2234,7 @@ export function createApp({
       if (!gateway.isConnected()) {
         return res.status(503).json({ error: 'WhatsApp is not connected yet.' });
       }
-      const result = (await canUseSchedule(req)) ? await scheduler.triggerNow(req.params.id) : null;
+      const result = await scheduler.triggerNow(req.params.id);
       if (!result) {
         return res.status(404).json({ error: 'Schedule not found.' });
       }
@@ -1911,9 +2244,30 @@ export function createApp({
     }
   });
 
+  app.put('/api/schedules/:id', requireApiKey, async (req, res, next) => {
+    try {
+      const { message, scheduledAt, repeat } = req.body || {};
+      if ([message, scheduledAt, repeat].some((value) => value !== undefined && typeof value !== 'string')) {
+        return res.status(400).json({ error: 'Fields "message", "scheduledAt" and "repeat" must be text.' });
+      }
+      const schedule = await scheduler.update(req.params.id, {
+        message: message?.trim(),
+        scheduledAt,
+        repeat,
+        sign: (text, media) => signText(req.user, text, media),
+      });
+      if (!schedule) {
+        return res.status(404).json({ error: 'Schedule not found.' });
+      }
+      return res.json({ ok: true, schedule });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   app.delete('/api/schedules/:id', requireApiKey, async (req, res, next) => {
     try {
-      const removed = (await canUseSchedule(req)) && await scheduler.remove(req.params.id);
+      const removed = await scheduler.remove(req.params.id);
       if (!removed) {
         return res.status(404).json({ error: 'Schedule not found.' });
       }
@@ -1963,83 +2317,10 @@ export function createApp({
   app.post('/api/logout', requireApiKey, blockOperators, async (_req, res, next) => {
     try {
       await gateway.logout();
+      await Promise.all([queue.clearAll(), notesStore.clear()]);
       return res.json({ ok: true, message: 'WhatsApp session cleared. Restart or reconnect to scan a new QR.' });
     } catch (err) {
       return next(err);
     }
   });
-
-  app.get('/api/version', requireApiKey, (_req, res) => {
-    const configuredRepo = parseGitHubRepo(config.githubRepo || pkgMeta.repositoryRepo);
-    return res.json({
-      ok: true,
-      name: pkgMeta.name,
-      version: pkgMeta.version,
-      buildId,
-      githubRepo: configuredRepo || null,
-      updateConfigured: Boolean(configuredRepo || config.updateManifestUrl),
-      autoUpdate: config.autoUpdate !== false,
-      autoUpdater: autoUpdater ? autoUpdater.getStatus() : null,
-    });
-  });
-
-  app.post('/api/update/check', requireApiKey, blockOperators, async (_req, res, next) => {
-    try {
-      const result = await checkUpdatesFn({
-        currentVersion: pkgMeta.version,
-        githubRepo: config.githubRepo,
-        githubToken: config.githubToken,
-        updateManifestUrl: config.updateManifestUrl,
-      });
-      return res.json({ ok: true, ...result });
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-  app.post('/api/update/apply', requireApiKey, blockOperators, async (_req, res, next) => {
-    try {
-      const status = await checkUpdatesFn({
-        currentVersion: pkgMeta.version,
-        githubRepo: config.githubRepo,
-        githubToken: config.githubToken,
-        updateManifestUrl: config.updateManifestUrl,
-      });
-      if (!status.configured) {
-        return res.status(400).json({ error: 'GitHub repository is not configured in .env (GITHUB_REPO).' });
-      }
-      if (!status.updateAvailable) {
-        return res.json({
-          ok: true,
-          updating: false,
-          status,
-          message: `Already running the latest version (v${status.currentVersion}).`,
-        });
-      }
-      const launched = await applyUpdateFn(status);
-      return res.status(202).json({
-        ok: true,
-        updating: true,
-        status,
-        pid: launched?.pid || null,
-        message: 'Update process started. Gateway will restart automatically shortly.',
-      });
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-   
-  app.use((err, _req, res, _next) => {
-    if (err?.type === 'entity.parse.failed') {
-      return res.status(400).json({ error: 'Invalid JSON request body.' });
-    }
-    if (err?.type === 'entity.too.large') {
-      return res.status(413).json({ error: 'Request payload is too large (max ~50 MB attachment).' });
-    }
-    const status = err?.statusCode || 500;
-    return res.status(status).json({ error: err?.message || 'Internal server error.' });
-  });
-
-  return app;
 }

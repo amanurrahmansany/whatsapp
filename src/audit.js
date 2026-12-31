@@ -1,9 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-
-const MAX_RECENT = 5000;
-const TAIL_BYTES = 4 * 1024 * 1024;
-
 function count(value) {
   return Array.isArray(value) ? value.length : 0;
 }
@@ -13,17 +7,17 @@ function plural(n, word) {
 }
 
 /**
- * Names for state-changing API routes. `detail` never includes message text or secrets.
+ * Names for state-changing API routes. `detail` never includes message text, secrets or who somebody chats with.
  * `null` marks background or read-like calls that the dashboard makes by itself.
  */
 const ROUTES = [
-  ['POST', /^\/api\/send$/, 'Message sent', (b) => b.phone || b.groupId || b.jid],
+  ['POST', /^\/api\/send$/, 'Message sent'],
   ['POST', /^\/api\/send-bulk$/, 'Bulk messages queued', (b) => plural(count(b.messages), 'message')],
   ['POST', /^\/api\/send-groups$/, 'Broadcast queued', (b) => plural(count(b.groupIds), 'group')],
   ['POST', /^\/api\/chats\/forward$/, 'Message forwarded', (b) => plural(count(b.toJids), 'chat')],
   ['POST', /^\/api\/chats\/sync$/, 'WhatsApp data synced'],
-  ['POST', /^\/api\/chats\/([^/]+)\/send$/, 'Chat message sent', (_b, m) => m[1]],
-  ['POST', /^\/api\/chats\/([^/]+)\/react$/, 'Reaction sent', (_b, m) => m[1]],
+  ['POST', /^\/api\/chats\/([^/]+)\/send$/, 'Chat message sent'],
+  ['POST', /^\/api\/chats\/([^/]+)\/react$/, 'Reaction sent'],
   ['POST', /^\/api\/chats\/[^/]+\/(sync|read)$/, null],
   ['POST', /^\/api\/chats\/[^/]+\/messages\/[^/]+\/download$/, null],
   ['POST', /^\/api\/check-number$/, null],
@@ -32,6 +26,7 @@ const ROUTES = [
   ['POST', /^\/api\/queue\/resume$/, 'Queue resumed'],
   ['POST', /^\/api\/schedules$/, 'Schedule created', (b) => (count(b.groupIds) ? plural(count(b.groupIds), 'group') : b.phone)],
   ['POST', /^\/api\/schedules\/([^/]+)\/run$/, 'Schedule run', (_b, m) => m[1]],
+  ['PUT', /^\/api\/schedules\/([^/]+)$/, 'Schedule edited', (_b, m) => m[1]],
   ['DELETE', /^\/api\/schedules\/([^/]+)$/, 'Schedule deleted', (_b, m) => m[1]],
   ['POST', /^\/api\/group-notes$/, 'Note created', (b) => b.name],
   ['PUT', /^\/api\/group-notes\/([^/]+)$/, 'Note updated', (b, m) => b.name || m[1]],
@@ -73,40 +68,20 @@ export function describeRequest(method, pathname, body) {
   return { action: `${method} ${pathname}`, detail: '' };
 }
 
-/** Append-only JSON Lines log, with the newest entries kept in memory for the dashboard. */
+/** Who changed what, and when. Nothing is deleted. `file` is the log of earlier versions, taken over by `load`. */
 export class AuditLog {
-  constructor({ file }) {
+  constructor({ db, file = null }) {
+    this.db = db;
     this.file = file;
-    this.recent = [];
-    this.writes = Promise.resolve();
   }
 
-  async load() {
-    let handle;
-    try {
-      handle = await fs.open(this.file, 'r');
-    } catch (err) {
-      if (err.code === 'ENOENT') return;
-      throw err;
-    }
-    try {
-      const { size } = await handle.stat();
-      const length = Math.min(size, TAIL_BYTES);
-      const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, size - length);
-      const lines = buffer.toString('utf8').split('\n');
-      if (length < size) lines.shift();
-      for (const line of lines) {
-        try {
-          if (line) this.recent.push(JSON.parse(line));
-        } catch {
-          // Skip a line cut short by a crash.
-        }
-      }
-      this.recent = this.recent.slice(-MAX_RECENT);
-    } finally {
-      await handle.close();
-    }
+  load() {
+    return this.db.importLines('audit', this.file, (entry) => this.#insert(entry));
+  }
+
+  #insert({ at, actor, action, detail, ip, ok }) {
+    this.db.sql('INSERT INTO audit (at, actor, action, detail, ip, ok) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(Date.parse(at), String(actor || ''), String(action || ''), String(detail || ''), String(ip || ''), ok ? 1 : 0);
   }
 
   record({ actor = 'unknown', action, detail = '', ip = '', ok = true }) {
@@ -118,31 +93,29 @@ export class AuditLog {
       ip: String(ip).replace(/^::ffff:/, ''),
       ok: Boolean(ok),
     };
-    this.recent.push(entry);
-    if (this.recent.length > MAX_RECENT) this.recent.shift();
-    this.writes = this.writes
-      .then(async () => {
-        await fs.mkdir(path.dirname(this.file), { recursive: true });
-        await fs.appendFile(this.file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-      })
-      .catch((err) => console.error('[Audit] Could not write audit log:', err.message));
+    try {
+      this.#insert(entry);
+    } catch (err) {
+      console.error('[Audit] Could not write audit log:', err.message);
+    }
     return entry;
   }
 
   /** Newest first. */
   list({ query = '', result = 'all', offset = 0, limit = 50 } = {}) {
-    const needle = String(query).trim().toLowerCase();
-    const matches = this.recent.filter((entry) => {
-      if (result === 'ok' && !entry.ok) return false;
-      if (result === 'failed' && entry.ok) return false;
-      return !needle
-        || [entry.actor, entry.action, entry.detail, entry.ip].some((v) => String(v).toLowerCase().includes(needle));
-    });
-    matches.reverse();
-    return { total: matches.length, entries: matches.slice(offset, offset + limit) };
-  }
-
-  flush() {
-    return this.writes;
+    const conditions = ['1 = 1'];
+    const values = [];
+    if (result === 'ok' || result === 'failed') conditions.push(`ok = ${result === 'ok' ? 1 : 0}`);
+    const needle = String(query).trim();
+    if (needle) {
+      conditions.push('instr(lower(actor || char(10) || action || char(10) || detail || char(10) || ip), lower(?)) > 0');
+      values.push(needle);
+    }
+    const where = conditions.join(' AND ');
+    return {
+      total: this.db.sql(`SELECT count(*) AS n FROM audit WHERE ${where}`).get(...values).n,
+      entries: this.db.sql(`SELECT * FROM audit WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...values, limit, offset)
+        .map(({ id: _id, at, ok, ...rest }) => ({ at: new Date(at).toISOString(), ...rest, ok: Boolean(ok) })),
+    };
   }
 }

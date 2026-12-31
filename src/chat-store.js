@@ -1,14 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteFile, atomicWriteJson } from './atomic-fs.js';
+import { atomicWriteFile } from './atomic-fs.js';
+import { ChatDb } from './chat-db.js';
 
 const MAX_CHATS = 500;
-const MAX_MESSAGES_PER_CHAT = 1500;
+/** Kept per chat. Loading older messages from the phone raises it for that chat until the next start. */
+const MAX_MESSAGES_PER_CHAT = 300;
+const MAX_MESSAGES_LOADED = 1500;
+/** Messages written in one go, so that a long history sync does not hold up everybody else. */
+const WRITE_BATCH = 1000;
 const MAX_MEDIA_BYTES = 35 * 1024 * 1024;
 const MAX_MEDIA_FILES = 1500;
 const MAX_THUMB_DATA_URL_CHARS = 128_000;
-const MAX_LID_MAPPINGS = 10_000;
+const MAX_LID_MAPPINGS = 30_000;
 const MAX_CONTACTS = 5000;
 const MEDIA_ID_RE = /^[a-f0-9-]{36}$/i;
 
@@ -137,8 +142,10 @@ export function extractOutgoingPreview(content) {
  * quoted replies, forwards, and emoji reactions).
  */
 export class ChatStore {
+  /** @param {string | null} filePath The former JSON history. The database is next to it, with the extension `.db`. */
   constructor(filePath = null, { mediaDir = null } = {}) {
     this.filePath = filePath;
+    this.db = filePath ? new ChatDb(filePath.replace(/\.json$/i, '') + '.db') : null;
     this.mediaDir = mediaDir || (filePath ? path.join(path.dirname(filePath), 'chat-media') : null);
     this.chats = new Map();
     this.contacts = new Map();
@@ -156,22 +163,124 @@ export class ChatStore {
     this.lastChatJid = null;
     this._saveTimer = null;
     this._loaded = false;
+    this._closed = false;
+    this._writing = Promise.resolve();
+    this._resetChanges();
+    /** Whether the database holds everything, as opposed to a half-finished import of the JSON file. */
+    this._complete = false;
+    /** Every sender id and number seen in messages, to skip searching all messages for unknown ones. */
+    this._seenSenders = new Set();
+  }
+
+  /** What differs from the database. */
+  _resetChanges() {
+    /** Chat → ids of changed or removed messages. A chat without ids only changed its own fields. */
+    this._changedChats = new Map();
+    this._droppedChats = new Set();
+    /** `contact`, `lid`, `media` or `meta` → changed keys. */
+    this._changedItems = new Map();
+  }
+
+  _touchChat(chat, ...messageIds) {
+    let ids = this._changedChats.get(chat.jid);
+    if (!ids) this._changedChats.set(chat.jid, ids = new Set());
+    for (const id of messageIds) ids.add(id);
+  }
+
+  _touchItem(kind, key) {
+    if (!this._changedItems.has(kind)) this._changedItems.set(kind, new Set());
+    this._changedItems.get(kind).add(key);
+  }
+
+  _dropChat(jid) {
+    if (!this.chats.delete(jid)) return false;
+    this._changedChats.delete(jid);
+    this._droppedChats.add(jid);
+    return true;
+  }
+
+  _noteSenders(message) {
+    for (const who of [message, message.quoted]) {
+      if (who?.senderJid) this._seenSenders.add(who.senderJid);
+      if (who?.senderPhone) this._seenSenders.add(who.senderPhone);
+    }
+  }
+
+  /** Sort by time and drop the oldest messages beyond the limit of the chat. */
+  _sortAndTrim(chat) {
+    chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    const excess = chat.messages.length - (chat.keep || MAX_MESSAGES_PER_CHAT);
+    if (excess > 0) this._touchChat(chat, ...chat.messages.splice(0, excess).map((m) => m.id));
+  }
+
+  /** Make room for older messages that are being fetched from the phone. */
+  makeRoom(jid, count) {
+    const chat = this.chats.get(this.resolveAlias(jid)) || this.chats.get(jid);
+    if (!chat) return;
+    chat.keep = Math.min(MAX_MESSAGES_LOADED, Math.max(chat.keep || MAX_MESSAGES_PER_CHAT, chat.messages.length + count));
   }
 
   async load() {
+    this._closed = false;
     if (this._loaded) return;
     this._loaded = true;
-    if (!this.filePath) return;
+    if (!this.db) return;
 
-    let data;
-    try {
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      data = JSON.parse(raw);
-    } catch {
+    const saved = this._readDatabase();
+    if (saved) {
+      this._restore(saved);
+      this._complete = true;
+      if (this._repairStoredMetadata()) this._scheduleSave();
       return;
     }
-    if (!data || !Array.isArray(data.chats)) return;
 
+    // First start with the database: take over the JSON file. It stays as a backup until the account is unlinked.
+    let old = null;
+    try {
+      old = JSON.parse(await fs.readFile(this.filePath, 'utf8'));
+    } catch {
+      // No earlier history
+    }
+    if (Array.isArray(old?.chats)) {
+      this._restore(old);
+      this._repairStoredMetadata();
+      this._resetChanges();
+      for (const chat of this.chats.values()) this._touchChat(chat, ...chat.messages.map((m) => m.id));
+      for (const jid of this.contacts.keys()) this._touchItem('contact', jid);
+      for (const lid of this.lidMap.keys()) this._touchItem('lid', lid);
+      for (const id of this.mediaIndex.keys()) this._touchItem('media', id);
+      this._touchItem('meta', 'sync');
+      await this.flush();
+    }
+  }
+
+  /** The stored history in the shape of the JSON file, or null if there is none yet. */
+  _readDatabase() {
+    if (!this.db.exists()) return null;
+    try {
+      const { items, chats } = this.db.read({ maxChats: MAX_CHATS, maxMessages: MAX_MESSAGES_PER_CHAT });
+      const valuesOf = (kind) => items.filter((item) => item.kind === kind);
+      const meta = Object.fromEntries(valuesOf('meta').map(({ key, value }) => [key, value]));
+      if (!meta.complete) {
+        this.db.destroy();
+        return null;
+      }
+      this.db.trim(MAX_MESSAGES_PER_CHAT);
+      return {
+        chats,
+        contacts: valuesOf('contact').map(({ value }) => value),
+        media: valuesOf('media').map(({ value }) => value),
+        lidMap: Object.fromEntries(valuesOf('lid').map(({ key, value }) => [key, value])),
+        syncMeta: meta.sync,
+      };
+    } catch (err) {
+      console.error(`[Chats] Could not read ${this.db.file}, starting a new one: ${err.message}`);
+      this.db.setAside();
+      return null;
+    }
+  }
+
+  _restore(data) {
     this.chats.clear();
     this.contacts.clear();
     this.lidMap.clear();
@@ -219,7 +328,7 @@ export class ChatStore {
 
     for (const item of data.chats.slice(0, MAX_CHATS)) {
       if (!item?.jid || typeof item.jid !== 'string') continue;
-      const messages = Array.isArray(item.messages) ? item.messages.slice(-MAX_MESSAGES_PER_CHAT) : [];
+      const messages = Array.isArray(item.messages) ? item.messages.filter((m) => m?.id).slice(-MAX_MESSAGES_PER_CHAT) : [];
       this.chats.set(item.jid, {
         jid: item.jid,
         name: String(item.name || derivePhoneFromJid(item.jid) || item.jid),
@@ -232,14 +341,13 @@ export class ChatStore {
         lastMessageAt: Number(item.lastMessageAt) || 0,
         messages,
       });
-    }
-    if (this._repairStoredMetadata()) {
-      this._scheduleSave();
+      for (const m of messages) this._noteSenders(m);
     }
     this.version += 1;
   }
 
-  _repairStoredMetadata() {
+  /** @param {Iterable<object>} [chats] Chats whose messages are checked; all by default. */
+  _repairStoredMetadata(chats = this.chats.values()) {
     let repaired = false;
 
     for (const [jid, chat] of Array.from(this.chats.entries())) {
@@ -252,7 +360,7 @@ export class ChatStore {
           }
         }
         if (chat.messages.length === 0 && !chat.lastMessage) {
-          this.chats.delete(jid);
+          this._dropChat(jid);
           if (this.lastChatJid === jid) this.lastChatJid = null;
           repaired = true;
           continue;
@@ -260,7 +368,8 @@ export class ChatStore {
       }
     }
 
-    for (const chat of this.chats.values()) {
+    for (const chat of chats) {
+      if (this.chats.get(chat.jid) !== chat) continue;
       const byId = new Map();
       for (const m of chat.messages) {
         if (m?.id) byId.set(m.id, m);
@@ -279,14 +388,17 @@ export class ChatStore {
             if (!m.senderName || m.senderName === oldDigits || m.senderName === m.senderJid || m.senderName === groupDigits) {
               m.senderName = pnDigits;
             }
+            this._touchChat(chat, m.id);
             repaired = true;
           } else {
             if (chat.isGroup && m.senderPhone === groupDigits) {
               m.senderPhone = '';
+              this._touchChat(chat, m.id);
               repaired = true;
             }
             if (chat.isGroup && m.senderName === groupDigits) {
               m.senderName = 'WhatsApp User';
+              this._touchChat(chat, m.id);
               repaired = true;
             }
           }
@@ -314,6 +426,7 @@ export class ChatStore {
                 const ct = this.contacts.get(qJid);
                 q.senderName = (ct?.name && !ct.name.startsWith('+')) ? ct.name : pnDigits;
               }
+              this._touchChat(chat, m.id);
               repaired = true;
             }
             if (
@@ -328,9 +441,11 @@ export class ChatStore {
               )
             ) {
               qTargetMsg.senderJid = qJid;
+              this._touchChat(chat, qTargetMsg.id);
               qTargetMsg.senderPhone = pnDigits;
               const ct = this.contacts.get(qJid);
               qTargetMsg.senderName = (ct?.name && !ct.name.startsWith('+')) ? ct.name : (q.senderName && !/^\d{14,}$/.test(q.senderName) ? q.senderName : pnDigits);
+              this._touchChat(chat, m.id);
               repaired = true;
             }
           } else if (qTargetMsg && !qTargetMsg.fromMe && qTargetMsg.senderJid && qTargetMsg.senderJid.endsWith('@s.whatsapp.net')) {
@@ -339,11 +454,13 @@ export class ChatStore {
               q.senderJid = qTargetMsg.senderJid;
               q.senderPhone = targetPhone;
               q.senderName = qTargetMsg.senderName || targetPhone;
+              this._touchChat(chat, m.id);
               repaired = true;
             }
           } else if (q.senderPhone && (String(q.senderPhone).length >= 14 || q.senderPhone === derivePhoneFromJid(chat.jid))) {
             if (q.senderName === q.senderPhone) q.senderName = 'Member';
             q.senderPhone = '';
+            this._touchChat(chat, m.id);
             repaired = true;
           }
         }
@@ -352,6 +469,7 @@ export class ChatStore {
           const ct = this.contacts.get(m.senderJid);
           if (ct?.name && !ct.name.startsWith('+') && (!m.senderName || m.senderName === m.senderPhone || /^\d+$/.test(m.senderName))) {
             m.senderName = ct.name;
+            this._touchChat(chat, m.id);
             repaired = true;
           }
         }
@@ -364,6 +482,7 @@ export class ChatStore {
           chat.lastMessageSender = latest.fromMe ? 'You' : latest.senderName;
           chat.lastMessageFromMe = latest.fromMe;
           chat.lastMessageMediaType = latest.mediaType;
+          this._touchChat(chat);
           repaired = true;
         }
       }
@@ -372,8 +491,7 @@ export class ChatStore {
   }
 
   _scheduleSave() {
-    if (!this.filePath) return;
-    if (this._saveTimer) return;
+    if (!this.db || this._closed || this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
       void this.flush();
@@ -381,30 +499,86 @@ export class ChatStore {
     this._saveTimer.unref?.();
   }
 
-  async flush() {
+  /** Write all changes. Resolves to false if that failed; they are then tried again with the next change. */
+  flush() {
     if (this._saveTimer) {
       clearTimeout(this._saveTimer);
       this._saveTimer = null;
     }
-    if (!this.filePath) return;
-    try {
-      const serialized = Array.from(this.chats.values())
-        .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0))
-        .slice(0, MAX_CHATS);
-      const media = Array.from(this.mediaIndex.values()).slice(-MAX_MEDIA_FILES);
-      const contacts = Array.from(this.contacts.values()).slice(-MAX_CONTACTS);
-      const lidMapObj = Object.fromEntries(Array.from(this.lidMap.entries()).slice(-MAX_LID_MAPPINGS));
-      await atomicWriteJson(this.filePath, {
-        updatedAt: new Date().toISOString(),
-        syncMeta: this.syncMeta,
-        lidMap: lidMapObj,
-        contacts,
-        chats: serialized,
-        media,
-      });
-    } catch {
-      // Persistence errors must never interrupt live messaging.
+    if (!this.db) return Promise.resolve(true);
+    this._writing = this._writing.then(() => this._writeChanges());
+    return this._writing;
+  }
+
+  async _writeChanges() {
+    while (!this._closed && (this._changedChats.size > 0 || this._droppedChats.size > 0 || this._changedItems.size > 0)) {
+      const taken = this._takeChanges();
+      try {
+        this.db.write(taken.changes);
+        this._saveFailed = false;
+      } catch (err) {
+        // Persistence errors must never interrupt live messaging.
+        taken.putBack();
+        if (!this._saveFailed) console.error(`[Chats] Could not save: ${err.message}`);
+        this._saveFailed = true;
+        return false;
+      }
+      if (!this._complete && this._changedChats.size === 0) {
+        this._complete = true;
+        this._touchItem('meta', 'complete');
+      }
+      await new Promise((resolve) => setImmediate(resolve));
     }
+    return true;
+  }
+
+  /** Take up to one batch of changes. `putBack` marks them as unsaved again. */
+  _takeChanges() {
+    const dropped = [...this._droppedChats];
+    this._droppedChats.clear();
+    const takenChats = [];
+    const chats = [];
+    let count = 0;
+    for (const [jid, ids] of this._changedChats) {
+      if (count >= WRITE_BATCH) break;
+      this._changedChats.delete(jid);
+      const stored = this.chats.get(jid);
+      if (!stored) continue;
+      takenChats.push([stored, ids]);
+      const { messages, keep: _keep, ...chat } = stored;
+      const byId = ids.size > 0 ? new Map(messages.map((m) => [m.id, m])) : null;
+      chats.push({ chat, messages: Array.from(ids, (id) => [id, byId.get(id) || null]) });
+      count += ids.size + 1;
+    }
+
+    const sources = {
+      contact: (key) => this.contacts.get(key),
+      lid: (key) => this.lidMap.get(key),
+      media: (key) => this.mediaIndex.get(key),
+      meta: (key) => (key === 'sync' ? this.syncMeta : true),
+    };
+    const items = [];
+    for (const [kind, keys] of this._changedItems) {
+      for (const key of keys) items.push([kind, key, sources[kind](key) ?? null]);
+    }
+    const takenItems = this._changedItems;
+    this._changedItems = new Map();
+
+    return {
+      changes: { dropped, chats, items },
+      putBack: () => {
+        for (const jid of dropped) this._droppedChats.add(jid);
+        for (const [chat, ids] of takenChats) this._touchChat(chat, ...ids);
+        for (const [kind, keys] of takenItems) for (const key of keys) this._touchItem(kind, key);
+      },
+    };
+  }
+
+  /** Save and release the file. `load` makes the store usable again. */
+  async close() {
+    await this.flush();
+    this._closed = true;
+    this.db?.close();
   }
 
   async saveMediaBuffer({ buffer, mimetype = 'application/octet-stream', fileName = 'file', mediaType = 'document' } = {}) {
@@ -429,9 +603,11 @@ export class ChatStore {
     }
 
     this.mediaIndex.set(id, meta);
+    this._touchItem('media', id);
     while (this.mediaIndex.size > MAX_MEDIA_FILES) {
       const oldestId = this.mediaIndex.keys().next().value;
       this.mediaIndex.delete(oldestId);
+      this._touchItem('media', oldestId);
       this.memoryMedia.delete(oldestId);
       if (this.mediaDir) {
         void fs.rm(path.join(this.mediaDir, `${oldestId}.bin`), { force: true }).catch(() => {});
@@ -481,7 +657,7 @@ export class ChatStore {
             oldestJid = key;
           }
         }
-        if (oldestJid) this.chats.delete(oldestJid);
+        if (oldestJid) this._dropChat(oldestJid);
       }
       chat = {
         jid,
@@ -496,10 +672,12 @@ export class ChatStore {
         messages: [],
       };
       this.chats.set(jid, chat);
+      this._touchChat(chat);
     } else if (defaults.name && defaults.name.trim()) {
       const currentLooksRaw = chat.name === chat.jid || chat.name === derivePhoneFromJid(chat.jid);
       if (currentLooksRaw || defaults.forceName) {
         chat.name = defaults.name.trim();
+        this._touchChat(chat);
       }
     }
     return chat;
@@ -522,10 +700,17 @@ export class ChatStore {
       return false;
     }
     this.lidMap.set(cleanLid, cleanPn);
+    this._touchItem('lid', cleanLid);
+    while (this.lidMap.size > MAX_LID_MAPPINGS) {
+      const oldestLid = this.lidMap.keys().next().value;
+      this.lidMap.delete(oldestLid);
+      this._touchItem('lid', oldestLid);
+    }
     const merged = hasAliasChat ? this.mergeChatAlias(cleanLid, cleanPn) : false;
     const lidContact = this.contacts.get(cleanLid);
     if (lidContact) {
       this.contacts.delete(cleanLid);
+      this._touchItem('contact', cleanLid);
       this.upsertContact({
         jid: cleanPn,
         name: lidContact.name,
@@ -534,8 +719,9 @@ export class ChatStore {
     }
     const pnDigits = derivePhoneFromJid(cleanPn);
     const lidDigits = derivePhoneFromJid(cleanLid);
-    let updatedSenders = false;
-    for (const chat of this.chats.values()) {
+    const updatedChats = new Set();
+    const isKnownSender = this._seenSenders.has(cleanLid) || this._seenSenders.has(lidDigits);
+    for (const chat of isKnownSender ? this.chats.values() : []) {
       for (const m of chat.messages) {
         if (m.senderJid === cleanLid || (lidDigits && m.senderPhone === lidDigits)) {
           m.senderJid = cleanPn;
@@ -543,7 +729,8 @@ export class ChatStore {
           if (m.senderName === lidDigits || m.senderName === cleanLid) {
             m.senderName = pnDigits;
           }
-          updatedSenders = true;
+          this._touchChat(chat, m.id);
+          updatedChats.add(chat);
         }
         if (m.quoted && (m.quoted.senderJid === cleanLid || (lidDigits && m.quoted.senderPhone === lidDigits))) {
           m.quoted.senderJid = cleanPn;
@@ -551,14 +738,13 @@ export class ChatStore {
           if (!m.quoted.senderName || m.quoted.senderName === lidDigits || m.quoted.senderName === cleanLid) {
             m.quoted.senderName = pnDigits;
           }
-          updatedSenders = true;
+          this._touchChat(chat, m.id);
+          updatedChats.add(chat);
         }
       }
     }
-    if (updatedSenders && this._repairStoredMetadata()) {
-      updatedSenders = true;
-    }
-    if (prev !== cleanPn || merged || updatedSenders) {
+    if (updatedChats.size > 0) this._repairStoredMetadata(updatedChats);
+    if (prev !== cleanPn || merged || updatedChats.size > 0) {
       this.version += 1;
       this._scheduleSave();
       return true;
@@ -589,11 +775,11 @@ export class ChatStore {
           ...m,
           rawRemoteJid: m.rawRemoteJid || aliasJid,
         });
+        this._touchChat(target, m.id);
       }
     }
-    target.messages = Array.from(byId.values())
-      .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
-      .slice(-MAX_MESSAGES_PER_CHAT);
+    target.messages = Array.from(byId.values());
+    this._sortAndTrim(target);
 
     const latest = target.messages[target.messages.length - 1];
     if (latest) {
@@ -612,7 +798,8 @@ export class ChatStore {
       if (targetLooksRaw) target.name = aliasChat.name;
     }
 
-    this.chats.delete(aliasJid);
+    this._touchChat(target);
+    this._dropChat(aliasJid);
     if (this.lastChatJid === aliasJid) this.lastChatJid = canonicalJid;
     this.version += 1;
     this._scheduleSave();
@@ -672,6 +859,7 @@ export class ChatStore {
     if (typeof progress === 'number' && Number.isFinite(progress)) {
       this.syncMeta.progress = Math.max(0, Math.min(100, Math.round(progress)));
     }
+    this._touchItem('meta', 'sync');
     this.version += 1;
     this._scheduleSave();
   }
@@ -699,6 +887,7 @@ export class ChatStore {
       }
       if (changed) {
         existing.updatedAt = Date.now();
+        this._touchItem('contact', canonical);
         this.version += 1;
         this._scheduleSave();
       }
@@ -712,9 +901,11 @@ export class ChatStore {
       updatedAt: Date.now(),
     };
     this.contacts.set(canonical, entry);
+    this._touchItem('contact', canonical);
     while (this.contacts.size > MAX_CONTACTS) {
       const oldestKey = this.contacts.keys().next().value;
       this.contacts.delete(oldestKey);
+      this._touchItem('contact', oldestKey);
     }
     this.version += 1;
     this._scheduleSave();
@@ -756,6 +947,7 @@ export class ChatStore {
       }
     }
     if (changed) {
+      this._touchChat(chat);
       this.version += 1;
       this._scheduleSave();
     }
@@ -767,11 +959,11 @@ export class ChatStore {
     const raw = jid.trim();
     const canonical = this.resolveAlias(raw);
     let deleted = false;
-    if (this.chats.delete(raw)) deleted = true;
-    if (canonical && canonical !== raw && this.chats.delete(canonical)) deleted = true;
+    if (this._dropChat(raw)) deleted = true;
+    if (canonical && canonical !== raw && this._dropChat(canonical)) deleted = true;
     for (const [lid, pn] of this.lidMap.entries()) {
       if (pn === canonical || lid === raw) {
-        if (this.chats.delete(lid)) deleted = true;
+        if (this._dropChat(lid)) deleted = true;
       }
     }
     if (this.lastChatJid === raw || this.lastChatJid === canonical) {
@@ -907,6 +1099,8 @@ export class ChatStore {
           chat.lastMessage = existing.text;
           chat.lastMessageMediaType = existing.mediaType;
         }
+        this._touchChat(chat, existing.id);
+        this._noteSenders(existing);
         this.lastChatJid = canonical;
         this.version += 1;
         this._scheduleSave();
@@ -955,6 +1149,8 @@ export class ChatStore {
         if (!qTarget.senderName || qTarget.senderName === derivePhoneFromJid(canonical) || qTarget.senderName === 'Member') {
           qTarget.senderName = cleanQuoted.senderName || cleanQuoted.senderPhone;
         }
+        this._touchChat(chat, qTarget.id);
+        this._noteSenders(qTarget);
       }
     }
 
@@ -982,10 +1178,9 @@ export class ChatStore {
     };
 
     chat.messages.push(entry);
-    chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-    if (chat.messages.length > MAX_MESSAGES_PER_CHAT) {
-      chat.messages = chat.messages.slice(-MAX_MESSAGES_PER_CHAT);
-    }
+    this._touchChat(chat, entry.id);
+    this._noteSenders(entry);
+    this._sortAndTrim(chat);
 
     const latest = chat.messages[chat.messages.length - 1];
     if (latest) {
@@ -1034,6 +1229,7 @@ export class ChatStore {
       changed = true;
     }
     if (changed) {
+      this._touchChat(chat, msg.id);
       this.lastChatJid = canonical;
       this.version += 1;
       this._scheduleSave();
@@ -1055,6 +1251,7 @@ export class ChatStore {
     if (cleanEmoji) {
       msg.reactions.push({ emoji: cleanEmoji, senderJid: senderKey });
     }
+    this._touchChat(chat, msg.id);
     this.lastChatJid = canonical;
     this.version += 1;
     this._scheduleSave();
@@ -1067,6 +1264,7 @@ export class ChatStore {
     if (!chat) return false;
     if (chat.unreadCount === 0) return true;
     chat.unreadCount = 0;
+    this._touchChat(chat);
     this.version += 1;
     this._scheduleSave();
     return true;
@@ -1076,7 +1274,7 @@ export class ChatStore {
     const canonical = this.resolveAlias(jid);
     const chat = this.chats.get(canonical) || this.chats.get(jid);
     if (!chat) return [];
-    const safeLimit = Math.min(MAX_MESSAGES_PER_CHAT, Math.max(1, Number(limit) || 80));
+    const safeLimit = Math.min(MAX_MESSAGES_LOADED, Math.max(1, Number(limit) || 80));
     return chat.messages.slice(-safeLimit).map((m) => ({
       ...m,
       reactions: Array.isArray(m.reactions) ? m.reactions.map((r) => ({ ...r })) : [],
@@ -1193,6 +1391,20 @@ export class ChatStore {
     if (this.mediaDir) {
       await fs.rm(this.mediaDir, { recursive: true, force: true }).catch(() => {});
     }
-    await this.flush();
+    this._seenSenders.clear();
+    this._resetChanges();
+    if (!this.db) return;
+    clearTimeout(this._saveTimer);
+    this._saveTimer = null;
+    await this._writing;
+    this._resetChanges();
+    this._complete = false;
+    // The files themselves go, so nothing of the old account stays behind.
+    try {
+      this.db.destroy();
+    } catch (err) {
+      console.error(`[Chats] Could not delete ${this.db.file}: ${err.message}`);
+    }
+    await fs.rm(this.filePath, { force: true }).catch(() => {});
   }
 }

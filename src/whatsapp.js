@@ -687,8 +687,9 @@ export class WhatsAppGateway {
     await fs.mkdir(this.authDir, { recursive: true });
     await this._resolveStoredLids();
     const { state, saveCreds } = await this.authStateFactory(this.authDir);
-    this.hadRegisteredSession = Boolean(state?.creds?.registered);
+    this.hadRegisteredSession = Boolean(state?.creds?.registered || state?.creds?.account);
     const version = await this._resolveVersion();
+    if (this.stopped) return;
 
     const sock = this.socketFactory({
       auth: state,
@@ -1027,6 +1028,7 @@ export class WhatsAppGateway {
           this.loggedOutAutoResets += 1;
           console.warn('[WhatsApp] Previous session was logged out. Clearing auth_info to generate a fresh QR...');
           this.sock = null;
+          await this._forgetAccount();
           await fs.rm(this.authDir, { recursive: true, force: true }).catch(() => {});
           this._scheduleReconnect(1500);
           return;
@@ -1057,6 +1059,14 @@ export class WhatsAppGateway {
         this._scheduleReconnect();
       }
     }
+  }
+
+  /** Try again later when `start()` itself failed. */
+  retryStart(err) {
+    if (this.stopped) return;
+    this.status = 'disconnected';
+    this.lastError = err.message;
+    this._scheduleReconnect();
   }
 
   _scheduleReconnect(overrideDelayMs = null) {
@@ -1180,7 +1190,7 @@ export class WhatsAppGateway {
     this._mediaRefsSaveTimer = setTimeout(() => {
       this._mediaRefsSaveTimer = null;
       void this._flushMediaRefs();
-    }, 500);
+    }, 5000);
     this._mediaRefsSaveTimer.unref?.();
   }
 
@@ -1935,6 +1945,7 @@ export class WhatsAppGateway {
       };
     }
     this._historySyncCooldowns.set(cooldownKey, Date.now());
+    this.chatStore.makeRoom?.(canonicalJid, safeCount);
     while (this._historySyncCooldowns.size > 500) {
       const oldestKey = this._historySyncCooldowns.keys().next().value;
       this._historySyncCooldowns.delete(oldestKey);
@@ -2215,6 +2226,7 @@ export class WhatsAppGateway {
       return this._listGroupsInFlight;
     }
 
+    const sock = this.sock;
     const fetchGroups = async () => {
       await this.listsStore.load();
       let participating;
@@ -2312,6 +2324,8 @@ export class WhatsAppGateway {
           };
         })
         .sort((a, b) => a.subject.localeCompare(b.subject));
+      // The account may have been unlinked while this was loading.
+      if (this.sock !== sock) return mapped;
       this.lastGroupsSnapshot = mapped;
       this.lastGroupsFetchedAt = Date.now();
       return mapped;
@@ -2633,15 +2647,18 @@ export class WhatsAppGateway {
     };
   }
 
-  async logout() {
-    this._clearReconnectTimer();
-    this._clearListSyncTimer();
-    this._clearQr();
+  /** Drop everything that belongs to the linked account, in memory and on disk. */
+  async _forgetAccount() {
     this.msgRetryCounterCache.flushAll();
     this.groupMetadataCache.flushAll();
     this.sentMessagesCache.flushAll();
     this.rawMessagesCache.flushAll();
     this.numberCheckCache.flushAll();
+    this.profilePicCache.flushAll();
+    this.profilePicMissCache.flushAll();
+    this.recentMessages = [];
+    this.lastGroupsSnapshot = [];
+    this.lastGroupsFetchedAt = 0;
     this.mediaRefs.clear();
     if (this._mediaRefsSaveTimer) {
       clearTimeout(this._mediaRefsSaveTimer);
@@ -2652,10 +2669,19 @@ export class WhatsAppGateway {
     }
     await this.listsStore.clear();
     await this.chatStore.clear();
+    this._emitUpdate('account_removed');
+  }
+
+  async logout({ restart = true } = {}) {
+    this._clearReconnectTimer();
+    this._clearListSyncTimer();
+    this._clearQr();
+    // Detach the socket first, so nothing it still delivers is stored again.
     const currentSock = this.sock;
     this.sock = null;
     this.user = null;
     this.status = 'logged_out';
+    await this._forgetAccount();
 
     if (currentSock) {
       try {
@@ -2671,7 +2697,7 @@ export class WhatsAppGateway {
     }
 
     await fs.rm(this.authDir, { recursive: true, force: true });
-    if (!this.stopped) {
+    if (restart && !this.stopped) {
       await this.start();
     }
   }
@@ -2693,5 +2719,6 @@ export class WhatsAppGateway {
         // Ignore shutdown errors.
       }
     }
+    await this.chatStore.close?.();
   }
 }

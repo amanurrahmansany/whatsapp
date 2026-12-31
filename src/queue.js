@@ -6,6 +6,7 @@ import { atomicWriteJson } from './atomic-fs.js';
 const MAX_RETAINED_JOBS = 5000;
 const DEFAULT_RECONNECT_WAIT_MS = 2000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MANUAL_PAUSE_REASON = 'Queue paused manually by user';
 
 function defaultAbortableSleep(ms, signal) {
   return new Promise((resolve) => {
@@ -24,6 +25,15 @@ function defaultAbortableSleep(ms, signal) {
     timer.unref?.();
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/** Messages sent in one request share a batch. A single message is a queue of its own. */
+function groupIdOf(job) {
+  return job.batchId || job.id;
+}
+
+function badRequest(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
 }
 
 function getLocalDateKey(nowFn) {
@@ -101,6 +111,7 @@ export class MessageQueue {
     this.stopped = false;
     this.logDirReady = false;
     this.manualPaused = false;
+    this.pausedGroups = new Map();
     this.pausedReason = null;
     this.circuitOpenUntil = null;
 
@@ -159,6 +170,13 @@ export class MessageQueue {
         if (parsed && parsed.dailyDate === today && typeof parsed.dailySent === 'number') {
           this.dailyDate = today;
           this.dailySent = Math.max(0, parsed.dailySent);
+        }
+        if (parsed?.manualPaused === true) {
+          this.manualPaused = true;
+          this.pausedReason = MANUAL_PAUSE_REASON;
+        }
+        for (const pause of Array.isArray(parsed?.pausedGroups) ? parsed.pausedGroups : []) {
+          this.pausedGroups.set(pause.id, { by: pause.by ?? null });
         }
         const pendingRows = Array.isArray(parsed?.pendingJobs) ? parsed.pendingJobs : [];
         for (const row of pendingRows) {
@@ -243,6 +261,8 @@ export class MessageQueue {
     const payload = {
       dailyDate: this.dailyDate,
       dailySent: this.dailySent,
+      manualPaused: this.manualPaused,
+      pausedGroups: [...this.pausedGroups].map(([id, pause]) => ({ id, ...pause })),
       pendingJobs,
       updatedAt: new Date(this.nowFn()).toISOString(),
     };
@@ -316,23 +336,28 @@ export class MessageQueue {
   }
 
   /**
-   * Pause the outgoing broadcast/message queue manually until resumed.
+   * Pause everything until someone resumes it. Survives a reconnect and a restart.
    */
-  pause(reason = 'Queue paused manually by user') {
+  pause(reason = MANUAL_PAUSE_REASON) {
     this.manualPaused = true;
     this.pausedReason = reason;
     this.nextSendAt = null;
     this._waitController?.abort();
+    void this._persistState();
     this._emitUpdate();
     return this.getStats();
   }
 
-  /**
-   * Wake the worker immediately when WhatsApp reconnects or user resumes queue.
-   */
+  /** Lift a manual pause. */
   resume() {
     this.manualPaused = false;
     this.pausedReason = null;
+    void this._persistState();
+    return this.wake();
+  }
+
+  /** Continue at once when WhatsApp reconnects. A manual pause stays in place. */
+  wake() {
     this._waitController?.abort();
     if (!this.stopped && this.pendingIds.length > 0 && !this.processing) {
       this._triggerWorker();
@@ -340,6 +365,182 @@ export class MessageQueue {
       this._emitUpdate();
     }
     return this.getStats();
+  }
+
+  /**
+   * Delete messages that are still waiting. The one being sent right now is left alone.
+   * @param {{ sentBy?: string | null, groupId?: string | null, jobId?: string | null }} [options] Limits what is deleted
+   * @returns {Promise<number>} How many were deleted
+   */
+  async clearQueued({ sentBy = null, groupId = null, jobId = null } = {}) {
+    const removed = this.pendingIds
+      .map((id) => this.jobs.get(id))
+      .filter((job) => job?.status === 'queued'
+        && (!sentBy || job.sentBy === sentBy)
+        && (!groupId || groupIdOf(job) === groupId)
+        && (!jobId || job.id === jobId));
+    if (removed.length === 0) return 0;
+    const removedIds = new Set(removed.map((job) => job.id));
+    this.pendingIds = this.pendingIds.filter((id) => !removedIds.has(id));
+    for (const id of removedIds) this.jobs.delete(id);
+    this._forgetFinishedPauses();
+    this._emitUpdate();
+    await this._persistState();
+    for (const mediaKey of new Set(removed.map((job) => job.mediaKey))) {
+      await this._cleanupMediaFileIfUnused(mediaKey);
+    }
+    return removed.length;
+  }
+
+  /** Forget waiting and finished messages, for example when the WhatsApp account is unlinked. */
+  async clearAll() {
+    await this.clearQueued();
+    for (const [id, job] of this.jobs) {
+      if (job.status === 'sent' || job.status === 'failed') this.jobs.delete(id);
+    }
+    this._emitUpdate();
+    await this._persistState();
+  }
+
+  _pendingJobs() {
+    return this.pendingIds.map((id) => this.jobs.get(id)).filter(Boolean);
+  }
+
+  /** The first waiting job whose group is not paused. */
+  _nextJob() {
+    return this._pendingJobs().find((job) => job.status === 'queued' && !this.pausedGroups.has(groupIdOf(job))) || null;
+  }
+
+  _removePending(id) {
+    this.pendingIds = this.pendingIds.filter((pendingId) => pendingId !== id);
+    this._forgetFinishedPauses();
+  }
+
+  _forgetFinishedPauses() {
+    if (this.pausedGroups.size === 0) return;
+    const active = new Set(this._pendingJobs().map(groupIdOf));
+    for (const id of [...this.pausedGroups.keys()]) {
+      if (!active.has(id)) this.pausedGroups.delete(id);
+    }
+  }
+
+  /**
+   * Queues with something left to send, in sending order. A queue is one broadcast, bulk request,
+   * schedule run or single message.
+   * @param {{ sentBy?: string | null }} [options] With `sentBy`, only that user's queues
+   */
+  listGroups({ sentBy = null } = {}) {
+    const groups = new Map();
+    const next = this.manualPaused ? null : this._nextJob();
+    for (const job of this._pendingJobs()) {
+      const id = groupIdOf(job);
+      if (sentBy && job.sentBy !== sentBy) continue;
+      if (groups.has(id)) {
+        const group = groups.get(id);
+        if (job.status === 'queued' && job.message) {
+          group.message ||= job.message;
+          if (job.message !== group.message) group.mixed = true;
+        }
+        continue;
+      }
+      const pause = this.pausedGroups.get(id);
+      groups.set(id, {
+        id,
+        sentBy: job.sentBy ?? null,
+        source: job.source ?? null,
+        createdAt: job.createdAt,
+        // The text still to be sent. `mixed` means the waiting messages do not share one text.
+        message: job.status === 'queued' ? job.message || '' : '',
+        mixed: false,
+        media: null,
+        total: 0,
+        sent: 0,
+        failed: 0,
+        waiting: 0,
+        status: pause ? 'paused' : 'waiting',
+        pausedBy: pause?.by ?? null,
+      });
+    }
+    if (groups.size === 0) return [];
+    for (const job of this.jobs.values()) {
+      const group = groups.get(groupIdOf(job));
+      if (!group) continue;
+      group.total += 1;
+      group.message ||= job.message || '';
+      group.media ||= job.media ?? null;
+      if (job.status === 'sent') group.sent += 1;
+      else if (job.status === 'failed') group.failed += 1;
+      else group.waiting += 1;
+      if (job.status === 'sending' || job === next) group.status = 'sending';
+    }
+    return [...groups.values()];
+  }
+
+  /** Every tracked message of one queue. */
+  listGroupJobs(groupId) {
+    return [...this.jobs.values()].filter((job) => groupIdOf(job) === groupId).map((job) => ({ ...job }));
+  }
+
+  /**
+   * Change the text of messages that are still waiting: one message, or every waiting message of a queue.
+   * With several files per recipient only the first one carries the text. A changed text passes through `sign(text, media)`.
+   * @param {{ groupId: string, jobId?: string | null, message: string, sign?: Function }} options
+   * @returns {Promise<number>} How many messages now have the new text
+   */
+  async editQueued({ groupId, jobId = null, message, sign = (text) => text }) {
+    const waiting = this._pendingJobs().filter((job) => job.status === 'queued' && groupIdOf(job) === groupId);
+    let targets;
+    if (jobId) {
+      targets = waiting.filter((job) => job.id === jobId);
+    } else {
+      const texts = new Set(waiting.map((job) => job.message).filter(Boolean));
+      if (texts.size > 1) throw badRequest('The messages in this queue differ. Edit them one by one.');
+      if (texts.size === 1) {
+        targets = waiting.filter((job) => job.message);
+      } else {
+        const seen = new Set();
+        targets = waiting.filter((job) => !seen.has(job.jid) && seen.add(job.jid));
+      }
+    }
+    const texts = targets.map((job) => (message === job.message ? message : sign(message, job.media)));
+    if (targets.some((job, i) => !texts[i] && !job.media)) throw badRequest('Enter a message.');
+    targets.forEach((job, i) => {
+      job.message = texts[i];
+    });
+    if (targets.length > 0) {
+      this._emitUpdate();
+      await this._persistState();
+    }
+    return targets.length;
+  }
+
+  /**
+   * Hold one queue while the others keep sending.
+   * @param {string} groupId
+   * @param {{ by?: string | null }} [options]
+   */
+  pauseGroup(groupId, { by = null } = {}) {
+    this.pausedGroups.set(groupId, { by });
+    this._emitUpdate();
+    return this._persistState();
+  }
+
+  resumeGroup(groupId) {
+    this.pausedGroups.delete(groupId);
+    this._triggerWorker();
+    this._emitUpdate();
+    return this._persistState();
+  }
+
+  /** Send one queue before all others. */
+  moveGroupFirst(groupId) {
+    const isInGroup = (id) => groupIdOf(this.jobs.get(id)) === groupId;
+    this.pendingIds = [
+      ...this.pendingIds.filter(isInGroup),
+      ...this.pendingIds.filter((id) => !isInGroup(id)),
+    ];
+    this._emitUpdate();
+    return this._persistState();
   }
 
   /**
@@ -598,9 +799,9 @@ export class MessageQueue {
 
   async _processLoop() {
     try {
-      while (!this.stopped && this.pendingIds.length > 0) {
+      while (!this.stopped && this._nextJob()) {
         if (this.manualPaused) {
-          this.pausedReason = this.pausedReason || 'Queue paused manually by user';
+          this.pausedReason = this.pausedReason || MANUAL_PAUSE_REASON;
           this._emitUpdate();
           while (!this.stopped && this.manualPaused) {
             await this._waitInterruptibly(this.reconnectWaitMs);
@@ -620,18 +821,15 @@ export class MessageQueue {
           if (this.stopped) break;
           this.pausedReason = null;
           this._emitUpdate();
-        }
-
-        const jobId = this.pendingIds[0];
-        const job = this.jobs.get(jobId);
-        if (!job || job.status !== 'queued') {
-          this.pendingIds.shift();
           continue;
         }
 
+        const job = this._nextJob();
+        if (!job) break;
+
         this._rolloverDailyCounter();
         if (this.dailyLimit > 0 && this.dailySent >= this.dailyLimit) {
-          this.pendingIds.shift();
+          this._removePending(job.id);
           job.status = 'failed';
           job.error = `Daily limit of ${this.dailyLimit} messages reached.`;
           job.failedAt = new Date(this.nowFn()).toISOString();
@@ -652,7 +850,7 @@ export class MessageQueue {
             ? { ...job, _mediaPayload: mediaPayload }
             : job;
           const result = await this.sendFn(sendTarget);
-          this.pendingIds.shift();
+          this._removePending(job.id);
           this._rolloverDailyCounter();
           this.dailySent += 1;
           job.status = 'sent';
@@ -665,7 +863,7 @@ export class MessageQueue {
             || /WhatsApp is not connected/i.test(msg);
 
           if (disconnectedDuringSend && !this.stopped) {
-            // Leave job queued at head so it sends safely once WhatsApp reconnects.
+            // Leave the job in the queue so it sends safely once WhatsApp reconnects.
             job.status = 'queued';
             job.error = 'Waiting for WhatsApp reconnection...';
             this.pausedReason = 'WhatsApp disconnected — paused safely until reconnected';
@@ -694,7 +892,7 @@ export class MessageQueue {
             continue;
           }
 
-          this.pendingIds.shift();
+          this._removePending(job.id);
           job.status = 'failed';
           job.error = msg;
           job.failedAt = new Date(this.nowFn()).toISOString();
@@ -711,8 +909,8 @@ export class MessageQueue {
         await this._persistState();
         this._emitUpdate();
 
-        if (!this.stopped && this.pendingIds.length > 0) {
-          const nextJob = this.jobs.get(this.pendingIds[0]);
+        const nextJob = this._nextJob();
+        if (!this.stopped && nextJob) {
           const delayMs = this._nextDelayMs(nextJob);
           if (delayMs > 0) {
             this.lastDelayMs = delayMs;

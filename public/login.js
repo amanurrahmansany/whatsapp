@@ -1,6 +1,15 @@
 const byId = (id) => document.getElementById(id);
 const steps = ['passwordStep', 'codeStep', 'recoveryStep'];
 let setupMode = false;
+
+// The next person on this computer must not see the previous one's chats.
+try {
+  localStorage.removeItem('rabopnik_ui_boot_cache_v1');
+  sessionStorage.removeItem('rabopnik_ui_session_v1');
+} catch {
+  // Storage can be blocked; then nothing was stored either.
+}
+
 let ticket = '';
 
 function showStep(id) {
@@ -111,7 +120,7 @@ async function start() {
     return;
   }
   setupMode = state.needsSetup;
-  byId('passwordTitle').textContent = setupMode ? 'Create admin account' : 'Sign in';
+  byId('passwordTitle').textContent = setupMode ? 'Create master account' : 'Sign in';
   byId('passwordLabel').textContent = setupMode ? 'Password (at least 10 characters)' : 'Password';
   byId('password').value = '';
   byId('password').autocomplete = setupMode ? 'new-password' : 'current-password';

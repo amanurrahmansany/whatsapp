@@ -1,0 +1,140 @@
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, test } from '@playwright/test';
+import { AccountManager } from '../src/accounts.js';
+import { AppDb } from '../src/app-db.js';
+import { AuthService } from '../src/auth.js';
+import { loadConfig } from '../src/config.js';
+import { MessageLog } from '../src/message-log.js';
+import { createApp } from '../src/server.js';
+import { totpCode } from '../src/totp.js';
+
+const noWhatsApp = () => ({
+  start: async () => {},
+  stop: async () => {},
+  logout: async () => {},
+  isConnected: () => false,
+  getStatus: () => ({ status: 'connecting', user: null }),
+  getQr: () => ({ status: 'connecting', qr: null, qrDataUrl: null }),
+  getInbox: () => [],
+});
+
+test('the master manages broadcasts and schedules of every admin and assigns operators', async ({ page }) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-e2e-master-'));
+  const names = {
+    SETTINGS_FILE: 'settings.json', NOTES_FILE: 'notes.json', LISTS_FILE: 'lists.json', CHAT_HISTORY_FILE: 'chats.json',
+    SCHEDULES_FILE: 'schedules.json', QUEUE_STATE_FILE: 'queue.json', MEMBER_ADD_LOG_FILE: 'adds.json', USERS_FILE: 'users.json',
+    LOG_FILE: 'log.jsonl', AUTH_DIR: 'auth_info',
+  };
+  const config = loadConfig(Object.fromEntries(Object.entries(names).map(([key, name]) => [key, path.join(dir, name)])));
+  const db = new AppDb();
+  const auth = new AuthService({ db });
+  const messageLog = new MessageLog({ db });
+  const step = await auth.setup({ username: 'master', password: 'master-password' });
+  const { token } = await auth.verify({ ticket: step.ticket, code: totpCode(step.secret), ip: 'test' });
+  const accounts = new AccountManager({ config, auth, messageLog, gatewayFactory: noWhatsApp });
+  for (const [username, count] of [['rahim', 22], ['karim', 3]]) {
+    const { id } = await auth.createUser({ username, password: 'some-password', role: 'admin' });
+    const { queue, scheduler } = await accounts.view(id);
+    const item = (n) => ({ phone: `880171100000${n}`, jid: `880171100000${n}@s.whatsapp.net`, message: `Offer from ${username}` });
+    queue.enqueueBatch(Array.from({ length: count }, (_, n) => item(n)), { sentBy: username, source: 'Broadcast' });
+    queue.enqueueBatch([{ ...item(1), message: 'Private' }], { sentBy: username, source: 'Direct' });
+    await scheduler.create({
+      targetType: 'groups',
+      targets: ['Zone A', 'Zone B', 'Zone C', 'Zone D', 'Zone E'].map((label) => ({ label, phone: '1', jid: '1@g.us' })),
+      message: `Reminder from ${username}`,
+      scheduledAt: new Date(Date.now() + 86_400_000).toISOString(),
+      createdBy: username,
+    });
+  }
+  const app = createApp({ accounts, config, auth, messageLog });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  try {
+    await page.context().addCookies([{ name: 'rabopnik_session', value: token, url }]);
+    await page.goto(url);
+    await page.locator('.nav-btn[data-tab="master"]').click();
+    const list = page.locator('#masterList');
+    const rahim = page.locator('.master-account', { hasText: 'rahim' });
+    await expect(page.locator('.master-account')).toHaveCount(2);
+    await expect(page.locator('#masterWaiting')).toHaveText('25');
+    await expect(list).not.toContainText('Private');
+
+    // The unfolded queue belongs to the right admin and survives a refresh.
+    await rahim.getByRole('button', { name: 'View messages' }).click();
+    await expect(rahim.locator('.queue-detail tbody tr')).toHaveCount(22);
+    await rahim.getByRole('button', { name: 'Pause' }).click();
+    await expect(rahim.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await expect(rahim.locator('.queue-detail tbody tr')).toHaveCount(22);
+    await rahim.locator('.queue-head').getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#queueEditText').fill('Better offer');
+    await page.locator('#queueEditSave').click();
+    await expect(rahim.locator('.queue-text')).toHaveText('Better offer');
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'master-queues.png') });
+
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.locator('#masterAdmin').selectOption({ label: 'karim' });
+    await expect(page.locator('.master-account')).toHaveCount(1);
+    await list.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#masterWaiting')).toHaveText('22');
+
+    await page.locator('#masterAdmin').selectOption('');
+    await page.getByText('Schedules', { exact: true }).click();
+    await expect(rahim).toContainText('Zone A, Zone B, Zone C +2 more');
+    await rahim.getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#scheduleEditText').fill('New reminder');
+    await page.locator('#scheduleEditSave').click();
+    await expect(rahim).toContainText('New reminder');
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'master-schedules.png') });
+    await page.locator('.master-account', { hasText: 'karim' }).getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#masterPending')).toHaveText('1');
+
+    // Users: karim becomes an operator of rahim. The master account itself cannot be changed.
+    await page.locator('.nav-btn[data-tab="users"]').click();
+    const row = (name) => page.locator('#userRows tr', { has: page.locator('td.strong', { hasText: name }) });
+    await expect(row('master').getByRole('button', { name: 'Delete' })).toHaveCount(0);
+    await row('karim').getByRole('button', { name: 'Change role' }).click();
+    await page.locator('#roleSelect').selectOption('operator');
+    await page.locator('#roleAdmin').selectOption({ label: 'rahim' });
+    await page.locator('#roleDialog').getByRole('button', { name: 'Save' }).click();
+    await expect(row('karim')).toContainText('Operator');
+    await expect(row('karim')).toContainText('rahim');
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'master-users.png') });
+
+    // The master resets the password of an admin: the old password and session stop working. An admin cannot do this.
+    const signIn = async (password) => {
+      const ticket = await auth.login({ username: 'rahim', password, ip: 'test' });
+      return (await auth.verify({ ticket: ticket.ticket, code: totpCode(ticket.secret), ip: 'test' })).token;
+    };
+    const rahimCookie = { cookie: `rabopnik_session=${await signIn('some-password')}` };
+    const masterId = auth.listUsers().find((u) => u.username === 'master').id;
+    const refused = await fetch(`${url}/api/users/${masterId}/password`, {
+      method: 'POST', headers: { ...rahimCookie, 'content-type': 'application/json' }, body: '{"password":"stolen-password"}',
+    });
+    expect(refused.status).toBe(403);
+    await row('rahim').getByRole('button', { name: 'Reset password' }).click();
+    await page.locator('#dialogPassword').fill('brand-new-password');
+    await page.locator('#passwordDialog').getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#passwordDialog')).toBeHidden();
+    expect((await fetch(`${url}/api/auth/me`, { headers: rahimCookie })).status).toBe(401);
+    await expect(auth.login({ username: 'rahim', password: 'some-password', ip: 'test' })).rejects.toThrow();
+    expect((await auth.login({ username: 'rahim', password: 'brand-new-password', ip: 'test' })).ticket).toBeTruthy();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.switchTab('master'));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  } finally {
+    app.closeStreams();
+    await accounts.stop();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});

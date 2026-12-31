@@ -3,7 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ChatStore, extractOutgoingPreview, parseTimestampMsOrNull } from '../src/chat-store.js';
+import { ChatStore as Store, extractOutgoingPreview, parseTimestampMsOrNull } from '../src/chat-store.js';
+
+const opened = [];
+/** The real store; the tests close it again, because Windows does not delete open files. */
+class ChatStore extends Store {
+  constructor(...args) {
+    super(...args);
+    opened.push(this);
+  }
+}
+const removeDir = async (dir) => {
+  await Promise.all(opened.splice(0).map((store) => store.close()));
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+};
 
 test('ChatStore records incoming/outgoing messages, deduplicates, tracks unread, persists, and clears', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rabopnik-chat-'));
@@ -79,7 +92,7 @@ test('ChatStore records incoming/outgoing messages, deduplicates, tracks unread,
     await reloaded.clear();
     assert.equal(reloaded.getSummary().chatCount, 0);
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeDir(tmpDir);
   }
 });
 
@@ -184,7 +197,7 @@ test('ChatStore caches media safely, rejects invalid media IDs, and stores quote
     await reloaded.clear();
     assert.equal(await reloaded.readMediaBuffer(saved.id), null);
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeDir(tmpDir);
   }
 });
 
@@ -237,7 +250,7 @@ test('ChatStore merges @lid aliases into canonical phone JIDs and tracks oldest 
 
     // Retains >1000 LID mappings and allows updating edited message text
     for (let i = 0; i < 1200; i += 1) {
-      reloaded.lidMap.set(`${1000000 + i}@lid`, `880180000${String(i).padStart(4, '0')}@s.whatsapp.net`);
+      reloaded.recordLidMapping(`${1000000 + i}@lid`, `880180000${String(i).padStart(4, '0')}@s.whatsapp.net`);
     }
     reloaded.recordMessage({
       jid: '8801711223344@s.whatsapp.net',
@@ -316,7 +329,7 @@ test('ChatStore merges @lid aliases into canonical phone JIDs and tracks oldest 
     assert.equal(repairedMsgs[1].quoted.senderPhone, '8801717171850');
     assert.equal(repairedMsgs[1].quoted.senderName, 'Ripon Network');
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeDir(tmpDir);
   }
 });
 
@@ -366,22 +379,18 @@ test('ChatStore decodes Protobuf Long timestamps, prevents Date.now corruption, 
     });
     assert.equal(store.chats.get('120363429562616518@g.us').lastMessageAt, realSec * 1000);
 
-    // Inject corrupted state directly onto disk (future skewed lastMessageAt + 0-message @lid ghost)
-    await store.flush();
-    const rawJson = JSON.parse(await fs.readFile(filePath, 'utf8'));
-    rawJson.chats[0].lastMessageAt = Date.now() + 999999;
-    rawJson.chats.push({
-      jid: '99887766554433@lid',
-      name: 'Ghost LID',
-      isGroup: false,
-      unreadCount: 0,
-      lastMessage: '',
-      lastMessageAt: 0,
-      messages: [],
-    });
-    await fs.writeFile(filePath, JSON.stringify(rawJson, null, 2), 'utf8');
+    // A JSON history of an earlier version is taken over and repaired (skewed lastMessageAt + 0-message @lid ghost)
+    const { messages, ...chat } = store.chats.get('120363429562616518@g.us');
+    const oldFile = path.join(tmpDir, 'old', 'chat-history.json');
+    await fs.mkdir(path.dirname(oldFile));
+    await fs.writeFile(oldFile, JSON.stringify({
+      chats: [
+        { ...chat, messages, lastMessageAt: Date.now() + 999999 },
+        { jid: '99887766554433@lid', name: 'Ghost LID', isGroup: false, unreadCount: 0, lastMessage: '', lastMessageAt: 0, messages: [] },
+      ],
+    }), 'utf8');
 
-    const healed = new ChatStore(filePath);
+    const healed = new ChatStore(oldFile);
     await healed.load();
     assert.equal(healed.chats.has('99887766554433@lid'), false);
     assert.equal(healed.chats.get('120363429562616518@g.us').lastMessageAt, realSec * 1000);
@@ -397,6 +406,120 @@ test('ChatStore decodes Protobuf Long timestamps, prevents Date.now corruption, 
     assert.equal(healed.deleteChat('55443322110099@lid'), true);
     assert.equal(healed.chats.has('8801900001111@s.whatsapp.net'), false);
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeDir(tmpDir);
+  }
+});
+
+test('the database always matches the chats in memory, whatever changed', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-chat-db-'));
+  const file = path.join(dir, 'chat-history.json');
+  try {
+    const store = new ChatStore(file);
+    await store.load();
+    // A fixed sequence, so that a failure can be repeated.
+    let seed = 7;
+    const rnd = (n) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const pn = (n) => `88017110000${String(n).padStart(2, '0')}@s.whatsapp.net`;
+    const lid = (n) => `9000000000${String(n).padStart(2, '0')}@lid`;
+    const anyChat = () => [pn(rnd(6)), lid(rnd(6)), `12036300000000000${rnd(3)}@g.us`][rnd(3)];
+    const actions = [
+      () => store.recordReaction({ jid: anyChat(), messageId: `m${rnd(400)}`, emoji: '👍', senderJid: pn(1) }),
+      () => store.markRead(anyChat()),
+      () => rnd(8) === 0 && store.deleteChat(anyChat()),
+      () => rnd(8) === 0 && store.recordLidMapping(lid(rnd(6)), pn(rnd(6))),
+      () => store.upsertContact({ jid: [pn, lid][rnd(2)](rnd(6)), name: `Name ${rnd(9)}` }),
+      () => store.upsertChatMeta({ jid: anyChat(), name: `Chat ${rnd(9)}`, unreadCount: rnd(3) }),
+      () => store.updateMessageMedia(anyChat(), `m${rnd(400)}`, { fileName: `f${rnd(9)}` }),
+      () => store.recordHistorySync({ chatsCount: 1, messagesCount: rnd(9) }),
+    ];
+    const byKey = (rows) => Object.fromEntries(rows.map((row) => [row.jid, row]));
+    for (let round = 0; round < 25; round += 1) {
+      for (let i = 0; i < 120; i += 1) {
+        const id = `m${rnd(400)}`;
+        const sender = [pn, lid][rnd(2)](rnd(6));
+        store.recordMessage({
+          jid: anyChat(), id, text: `text ${rnd(1000)}`, senderJid: sender, senderName: rnd(2) ? 'Someone' : null, timestamp: 1700000000 + rnd(5000), allowUpdate: true,
+          quoted: rnd(4) === 0 ? { id: `m${rnd(400)}`, senderJid: [pn, lid][rnd(2)](rnd(6)), text: 'q' } : null,
+        });
+        actions[rnd(actions.length)]();
+      }
+      await store.flush();
+      const { items, chats } = store.db.read({ maxChats: 500, maxMessages: 1500 });
+      const plain = (value) => JSON.parse(JSON.stringify(value));
+      const sortById = (chat) => ({ ...chat, messages: [...chat.messages].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+      assert.deepEqual(byKey(chats.map(sortById)), byKey(plain([...store.chats.values()].map(sortById))), `round ${round}`);
+      const saved = (kind) => Object.fromEntries(items.filter((i) => i.kind === kind).map((i) => [i.key, i.value]));
+      assert.deepEqual(saved('contact'), plain(Object.fromEntries(store.contacts)));
+      assert.deepEqual(saved('lid'), Object.fromEntries(store.lidMap));
+      assert.deepEqual(saved('meta'), { complete: true, sync: plain(store.syncMeta) });
+    }
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('a JSON history moves into the database once, keeps the last 300 messages per chat, and goes away when the account is unlinked', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-chat-import-'));
+  const file = path.join(dir, 'chat-history.json');
+  const jid = '8801711000001@s.whatsapp.net';
+  const message = (n) => ({ id: `m${n}`, fromMe: false, senderJid: jid, senderPhone: '8801711000001', senderName: 'Rahim', text: `text ${n}`, reactions: [], timestamp: n * 1000 });
+  try {
+    await fs.writeFile(file, JSON.stringify({
+      chats: [{ jid, name: 'Rahim', lastMessage: 'text 400', lastMessageAt: 400_000, messages: Array.from({ length: 400 }, (_, i) => message(i + 1)) }],
+      contacts: [{ jid, name: 'Rahim', phone: '8801711000001', updatedAt: 1 }],
+      lidMap: { '900@lid': jid },
+    }));
+    const first = new ChatStore(file);
+    await first.load();
+    assert.deepEqual([first.getMessages(jid, { limit: 1500 }).length, first.getOldestMessage(jid).id], [300, 'm101']);
+    await first.close();
+    await fs.access(file);
+
+    // The JSON file is not read again.
+    await fs.writeFile(file, 'not used any more');
+    const second = new ChatStore(file);
+    await second.load();
+    assert.equal(second.getMessages(jid, { limit: 1500 }).length, 300);
+    assert.equal(second.resolveAlias('900@lid'), jid);
+
+    // Older messages fetched from the phone stay until the next start.
+    second.makeRoom(jid, 50);
+    for (let n = 51; n <= 100; n += 1) second.recordMessage({ jid, id: `m${n}`, text: `text ${n}`, timestamp: n * 1000, incrementUnread: false });
+    assert.equal(second.getMessages(jid, { limit: 1500 }).length, 350);
+    second.recordMessage({ jid, id: 'new', text: 'new', timestamp: 900_000_000_000 });
+    assert.equal(second.getMessages(jid, { limit: 1500 }).length, 350);
+    await second.close();
+    const third = new ChatStore(file);
+    await third.load();
+    assert.equal(third.getMessages(jid, { limit: 1500 }).length, 300);
+    assert.equal(third.getMessages(jid).at(-1).id, 'new');
+
+    // Unlinked: nothing is left on disk, and the store can be used for the next account.
+    await third.clear();
+    assert.deepEqual(await fs.readdir(dir), []);
+    third.recordMessage({ jid, id: 'next', text: 'next account', timestamp: 1 });
+    await third.close();
+    const fourth = new ChatStore(file);
+    await fourth.load();
+    assert.deepEqual(fourth.getMessages(jid).map((m) => m.id), ['next']);
+    await fourth.close();
+
+    // A damaged database is kept aside instead of stopping the gateway.
+    await fs.writeFile(path.join(dir, 'chat-history.db'), 'x'.repeat(8192));
+    const { error } = console;
+    console.error = () => {};
+    const fifth = new ChatStore(file);
+    try {
+      await fifth.load();
+    } finally {
+      console.error = error;
+    }
+    assert.equal(fifth.getSummary().chatCount, 0);
+    assert.ok((await fs.readdir(dir)).some((name) => name.includes('.broken-')));
+  } finally {
+    await removeDir(dir);
   }
 });

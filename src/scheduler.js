@@ -6,6 +6,10 @@ import { parseMediaListPayload } from './media.js';
 
 const VALID_REPEATS = new Set(['once', 'daily', 'weekly', 'monthly']);
 
+function httpError(statusCode, message) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
 function advanceOneMonthPreservingAnchor(dt, anchorDay) {
   const hours = dt.getHours();
   const mins = dt.getMinutes();
@@ -181,6 +185,12 @@ export class MessageScheduler {
     }
   }
 
+  /** Stop, and wait for a run that is under way. */
+  async drain() {
+    this.stop();
+    await this._writeQueue;
+  }
+
   /** With `createdBy`, only that user's schedules. */
   async list({ createdBy = null } = {}) {
     const items = await this._readAllRaw();
@@ -244,6 +254,48 @@ export class MessageScheduler {
     });
 
     return this._sanitizePublic(record);
+  }
+
+  /**
+   * Change the text, time or repeat of a schedule that has not finished. A failed one becomes pending again.
+   * A changed text passes through `sign(text, media)` first.
+   * @returns {Promise<object | null>} The updated schedule, or null if it does not exist
+   */
+  async update(id, { message, scheduledAt, repeat, sign = (text) => text }) {
+    return this._enqueueIO(async () => {
+      const all = await this._readAllRaw();
+      const schedule = all.find((x) => x.id === id);
+      if (!schedule) return null;
+      if (schedule.status === 'completed') throw httpError(409, 'This schedule has already been sent.');
+
+      const nextRepeat = repeat ?? schedule.repeat;
+      if (!VALID_REPEATS.has(nextRepeat)) {
+        throw httpError(400, 'Field "repeat" must be once, daily, weekly, or monthly.');
+      }
+      const isNewText = message !== undefined && message !== schedule.message;
+      const nextMessage = isNewText ? sign(message, schedule.mediaSummary?.[0]) : schedule.message;
+      if (!nextMessage && !schedule.mediaFile) throw httpError(400, 'Enter a message.');
+
+      const previous = new Date(schedule.scheduledAt);
+      const next = scheduledAt === undefined ? previous : new Date(scheduledAt);
+      if (Number.isNaN(next.getTime())) {
+        throw httpError(400, 'Field "scheduledAt" must be a valid date/time.');
+      }
+      if ((scheduledAt !== undefined || schedule.status === 'failed') && next.getTime() <= this.nowFn()) {
+        throw httpError(400, 'Choose a time in the future.');
+      }
+
+      // A monthly schedule for the 31st runs on the 28th in February: keep the 31st unless the day was changed.
+      const keepsAnchor = schedule.repeat === 'monthly' && nextRepeat === 'monthly' && next.getDate() === previous.getDate();
+      if (!keepsAnchor) schedule.anchorDay = next.getDate();
+      schedule.message = nextMessage;
+      schedule.repeat = nextRepeat;
+      schedule.scheduledAt = next.toISOString();
+      schedule.status = 'pending';
+      schedule.lastError = null;
+      await this._writeAllRaw(all);
+      return this._sanitizePublic(schedule);
+    });
   }
 
   async remove(id) {
@@ -311,6 +363,7 @@ export class MessageScheduler {
       if (idx === -1) return null;
 
       const schedule = all[idx];
+      if (schedule.status === 'completed') throw httpError(409, 'This schedule has already been sent.');
       const batch = await this._executeSchedule(schedule);
       const nowMs = this.nowFn();
       schedule.runCount = (schedule.runCount || 0) + 1;

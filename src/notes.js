@@ -128,6 +128,10 @@ export class GroupNotesStore {
     });
   }
 
+  async clear() {
+    return this._enqueueWrite(() => this._writeAllRaw([]));
+  }
+
   async remove(id) {
     return this._enqueueWrite(async () => {
       const notes = await this._readAllRaw();

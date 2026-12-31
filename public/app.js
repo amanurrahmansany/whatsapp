@@ -3,19 +3,22 @@ const MAX_MEDIA_FILES = 20;
 const MAX_TOTAL_MEDIA_BYTES = 80 * 1024 * 1024;
 const TAB_TITLES = {
   dashboard: 'Dashboard',
+  master: 'Master panel',
   sentlog: 'Sent log',
   chats: 'Chats',
   broadcast: 'Broadcast',
   'member-add': 'Add members',
-  scheduler: 'Scheduler',
-  inbox: 'Direct message',
+  scheduler: 'Schedule',
+  queue: 'Queue',
+  inbox: 'New message',
   audit: 'Audit log',
   users: 'Users',
   connection: 'Connection',
 };
 
-const ADMIN_TABS = new Set(['dashboard', 'sentlog', 'connection', 'audit']);
-const CHAT_LIST_TABS = new Set(['chats', 'broadcast', 'member-add']);
+const ADMIN_TABS = new Set(['dashboard', 'sentlog', 'connection']);
+const MASTER_TABS = new Set(['master', 'audit']);
+const CHAT_LIST_TABS = new Set(['chats', 'inbox', 'broadcast', 'member-add']);
 
 let currentUser = null;
 let leavingPage = false;
@@ -60,7 +63,6 @@ let groupsReloadPending = false;
 let delayInputsInitialized = false;
 let scheduleInputsInitialized = false;
 let memberAddInputsInitialized = false;
-let groupDelayEdited = false;
 let currentDelayRange = { minSec: 3.5, maxSec: 7.5 };
 const selectedMedia = { chat: [], group: [], single: [] };
 let lastKnownMemberAddBatchId = '';
@@ -250,15 +252,32 @@ function toggleSelectMode(enabled) {
   renderGroupList();
 }
 
+/** The activity panel of a new message takes the place of the chat list. */
+function syncChatListVisibility() {
+  const activityOpen = activeTab === 'inbox' && !document.getElementById('directActivityDrawer').classList.contains('hidden');
+  document.getElementById('waShell').classList.toggle('no-chat-list', activityOpen || !CHAT_LIST_TABS.has(activeTab));
+}
+
+function canOpenTab(tabId) {
+  if (MASTER_TABS.has(tabId)) return currentUser?.role === 'master';
+  if (ADMIN_TABS.has(tabId)) return ['master', 'admin'].includes(currentUser?.role);
+  return true;
+}
+
 function switchTab(tabId) {
-  if (!TAB_TITLES[tabId] || (ADMIN_TABS.has(tabId) && currentUser?.role !== 'admin')) return;
+  if (!TAB_TITLES[tabId] || !canOpenTab(tabId)) return;
   activeTab = tabId;
-  document.getElementById('waShell').classList.toggle('no-chat-list', !CHAT_LIST_TABS.has(tabId));
+  syncChatListVisibility();
   document.querySelectorAll('.tab-section').forEach((el) => {
     el.classList.toggle('hidden', el.id !== ('tab-' + tabId));
   });
+  const pickingGroups = tabId === 'broadcast' || tabId === 'member-add';
+  document.getElementById('chatListTitle').textContent = pickingGroups ? 'Select groups' : 'Chats';
+  document.getElementById('newMessageBtn').classList.toggle('hidden', pickingGroups);
+  // A new message is part of Chats in the menu.
+  const menuTab = tabId === 'inbox' ? 'chats' : tabId;
   document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === menuTab);
   });
   if (tabId === 'broadcast' || tabId === 'member-add') {
     if (!selectMode) {
@@ -284,10 +303,12 @@ function switchTab(tabId) {
   if (tabId === 'inbox') {
     renderDirectChatCanvas();
   }
+  if (tabId === 'queue') void refreshQueues();
   if (tabId === 'dashboard') void loadDashboard();
+  if (tabId === 'master') void loadMasterPanel();
   if (tabId === 'sentlog') void loadSentLog(0);
   if (tabId === 'audit') void loadAuditLog(0);
-  if (tabId === 'users' && currentUser?.role === 'admin') void loadUsers();
+  if (tabId === 'users' && currentUser?.role === 'master') void loadUsers();
   if (tabId === 'connection') {
     const qBanner = document.getElementById('quickQrBanner');
     if (qBanner) qBanner.classList.add('hidden');
@@ -1026,6 +1047,7 @@ async function copySmartGroupNames() {
 }
 
 function getActiveGroupDelayRange() {
+  if (!document.getElementById('groupCustomDelay').checked) return currentDelayRange;
   const minEl = document.getElementById('groupMinDelayInput');
   const maxEl = document.getElementById('groupMaxDelayInput');
   const rawMin = minEl ? Number(minEl.value) : NaN;
@@ -1035,9 +1057,29 @@ function getActiveGroupDelayRange() {
   return { minSec, maxSec };
 }
 
-function onGroupDelayInput() {
-  groupDelayEdited = true;
+function isBroadcastScheduled() {
+  return document.getElementById('groupWhenLater').checked;
+}
+
+/** Show only the fields that the chosen options need. */
+function updateBroadcastOptions() {
+  const later = isBroadcastScheduled();
+  document.getElementById('groupScheduleFields').classList.toggle('hidden', !later);
+  document.getElementById('groupDelayFields').classList.toggle('hidden', !document.getElementById('groupCustomDelay').checked);
+  document.getElementById('groupSubmitBtn').textContent = later ? 'Schedule' : 'Send';
   updateGroupCountersAndEstimate();
+}
+
+function submitBroadcast(event) {
+  event.preventDefault();
+  void (isBroadcastScheduled() ? scheduleSelectedGroups() : sendToSelectedGroups());
+}
+
+/** Without a custom interval the server applies the one from the Connection page. */
+function customDelayFields() {
+  if (!document.getElementById('groupCustomDelay').checked) return {};
+  const range = getActiveGroupDelayRange();
+  return { minDelaySeconds: range.minSec, maxDelaySeconds: range.maxSec };
 }
 
 function formatDuration(totalSec) {
@@ -1147,7 +1189,7 @@ function updateGroupCountersAndEstimate() {
   if (n === 0) {
     est.textContent = '';
   } else if (totalMsgs <= 1) {
-    est.textContent = 'Sends immediately to 1 group.';
+    est.textContent = isBroadcastScheduled() ? '' : 'Sends immediately to 1 group.';
   } else {
     const gaps = totalMsgs - 1;
     const minTotal = Math.round(gaps * activeRange.minSec);
@@ -1161,7 +1203,7 @@ function updateGroupCountersAndEstimate() {
 
 function getInitials(name) {
   const clean = String(name || '').trim();
-  if (!clean) return 'R';
+  if (!clean) return '?';
   const parts = clean.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -2075,6 +2117,7 @@ function setChatReply(msg) {
     bar.classList.add('hidden');
     return;
   }
+  toggleChatSchedule('chat', false);
   bar.classList.remove('hidden');
   if (senderEl) {
     senderEl.textContent = 'Replying to ' + (replyTargetMessage.fromMe ? 'You' : ('~ ' + (replyTargetMessage.senderName || replyTargetMessage.senderPhone || 'Member')));
@@ -3326,6 +3369,8 @@ async function openLiveChat(jid) {
   forceChatScrollBottom = true;
   persistUiSessionState();
   clearChatReply();
+  toggleChatSchedule('chat', false);
+  document.getElementById('chatSendStatus').textContent = '';
   toggleChatEmojiBar(false);
   toggleInChatSearch(false);
   switchTab('chats');
@@ -3354,6 +3399,53 @@ function handleChatInputKeydown(ev) {
   }
 }
 
+function isChatScheduleOpen(slot) {
+  return !document.getElementById(slot + 'ScheduleFields').classList.contains('hidden');
+}
+
+/** Open or close the schedule bar of a composer: `chat` (the open chat) or `single` (New message). */
+function toggleChatSchedule(slot, open = !isChatScheduleOpen(slot)) {
+  const timeEl = document.getElementById(slot + 'ScheduleTime');
+  document.getElementById(slot + 'ScheduleFields').classList.toggle('hidden', !open);
+  const toggleBtn = document.getElementById(slot + 'ScheduleBtn');
+  toggleBtn.classList.toggle('active-soft', open);
+  toggleBtn.setAttribute('aria-expanded', String(open));
+  document.getElementById(slot === 'chat' ? 'chatSendBtn' : 'directSendBtn').title = open ? 'Schedule message' : 'Send message';
+  if (!open) return;
+  // A scheduled message cannot be a reply.
+  if (slot === 'chat') clearChatReply();
+  if (!timeEl.value || new Date(timeEl.value) <= new Date()) timeEl.value = defaultScheduleTime();
+  timeEl.focus();
+}
+
+/** Save the message of a composer as a schedule for one person or group. Returns true once it is saved. */
+async function scheduleChatMessage(slot, { target, label, message, mediaList, showStatus }) {
+  const time = new Date(document.getElementById(slot + 'ScheduleTime').value);
+  if (Number.isNaN(time.getTime()) || time <= new Date()) {
+    showStatus('Choose a time in the future.');
+    return false;
+  }
+  showStatus('Saving...');
+  try {
+    const { schedule } = await apiJson('/api/schedules', 'POST', {
+      ...(target.endsWith('@g.us') ? { targetType: 'groups', groupIds: [target] } : { targetType: 'single', phone: target }),
+      ...(label ? { targetLabel: label } : {}),
+      message,
+      ...(mediaList ? { media: mediaList } : {}),
+      scheduledAt: time.toISOString(),
+      repeat: document.getElementById(slot + 'ScheduleRepeat').value,
+    });
+    toggleChatSchedule(slot, false);
+    document.getElementById(slot + 'ScheduleRepeat').value = 'once';
+    showStatus('Scheduled for ' + new Date(schedule.scheduledAt).toLocaleString() + '.');
+    refreshFeeds();
+    return true;
+  } catch (err) {
+    showStatus('Could not schedule: ' + err.message);
+    return false;
+  }
+}
+
 async function sendActiveChatMessage(e) {
   if (e) e.preventDefault();
   const statusEl = document.getElementById('chatSendStatus');
@@ -3369,6 +3461,23 @@ async function sendActiveChatMessage(e) {
     return;
   }
   if (sendBtn) sendBtn.disabled = true;
+  if (isChatScheduleOpen('chat')) {
+    const jid = activeChatJid;
+    const saved = await scheduleChatMessage('chat', {
+      target: jid,
+      label: getAllUnifiedChats().find((c) => c.jid === jid)?.name,
+      message,
+      mediaList,
+      showStatus: (text) => { statusEl.textContent = text; },
+    });
+    if (saved) {
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      clearMediaSelection('chat');
+    }
+    sendBtn.disabled = false;
+    return;
+  }
   if (statusEl) statusEl.textContent = 'Sending...';
   try {
     const res = await apiFetch('/api/chats/' + encodeURIComponent(activeChatJid) + '/send', {
@@ -3424,26 +3533,6 @@ function openMemberAddForActiveChat() {
   }
   switchTab('member-add');
   renderGroupList();
-}
-
-function openScheduleForActiveChat() {
-  if (activeChatJid && activeChatJid.endsWith('@g.us')) {
-    selectedGroupIds.add(activeChatJid);
-    switchTab('broadcast');
-    renderGroupList();
-    const el = document.getElementById('groupScheduleTimeInput');
-    if (el) el.focus();
-  } else if (activeChatJid) {
-    switchTab('inbox');
-    const phoneEl = document.getElementById('phoneInput');
-    if (phoneEl) phoneEl.value = activeChatJid;
-    onDirectPhoneInput();
-    toggleDirectScheduleStrip(true);
-    const el = document.getElementById('singleScheduleTimeInput');
-    if (el) el.focus();
-  } else {
-    switchTab('scheduler');
-  }
 }
 
 let syncStatusHideTimer = null;
@@ -3673,7 +3762,6 @@ async function saveDelaySettings(e) {
     document.getElementById('dailyLimitInput').value = s.dailyLimit;
     document.getElementById('groupMinDelayInput').value = s.minDelaySeconds;
     document.getElementById('groupMaxDelayInput').value = s.maxDelaySeconds;
-    groupDelayEdited = false;
     currentDelayRange = { minSec: s.minDelaySeconds, maxSec: s.maxDelaySeconds };
     out.textContent = 'Saved.';
     refreshAll();
@@ -3694,10 +3782,9 @@ function buildMediaListForRequest(slot) {
   }));
 }
 
-async function sendToSelectedGroups(e) {
-  e.preventDefault();
+async function sendToSelectedGroups() {
   const out = document.getElementById('groupSendResult');
-  const submitBtn = e.target?.querySelector?.('button[type="submit"]') || null;
+  const submitBtn = document.getElementById('groupSubmitBtn');
   const groupIds = Array.from(selectedGroupIds);
   if (groupIds.length === 0) {
     out.textContent = 'Select at least one group.';
@@ -3709,7 +3796,6 @@ async function sendToSelectedGroups(e) {
     out.textContent = 'Enter a message or attach a file.';
     return;
   }
-  const range = getActiveGroupDelayRange();
   if (submitBtn) submitBtn.disabled = true;
   out.textContent = 'Queuing...';
   try {
@@ -3720,8 +3806,7 @@ async function sendToSelectedGroups(e) {
         groupIds,
         message,
         ...(mediaList ? { media: mediaList } : {}),
-        minDelaySeconds: range.minSec,
-        maxDelaySeconds: range.maxSec,
+        ...customDelayFields(),
       }),
     });
     const data = await res.json();
@@ -3744,16 +3829,19 @@ function formatLocalDateTimeInput(date) {
   return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
 }
 
-function initScheduleDefaults() {
-  if (scheduleInputsInitialized) return;
+/** Tomorrow at 10:00. */
+function defaultScheduleTime() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
   tomorrow.setHours(10, 0, 0, 0);
-  const defaultVal = formatLocalDateTimeInput(tomorrow);
+  return formatLocalDateTimeInput(tomorrow);
+}
+
+function initScheduleDefaults() {
+  if (scheduleInputsInitialized) return;
+  const defaultVal = defaultScheduleTime();
   const groupEl = document.getElementById('groupScheduleTimeInput');
-  const singleEl = document.getElementById('singleScheduleTimeInput');
   if (groupEl && !groupEl.value) groupEl.value = defaultVal;
-  if (singleEl && !singleEl.value) singleEl.value = defaultVal;
   scheduleInputsInitialized = true;
 }
 
@@ -3777,7 +3865,6 @@ async function scheduleSelectedGroups() {
     return;
   }
   const repeat = document.getElementById('groupScheduleRepeatInput').value || 'once';
-  const range = getActiveGroupDelayRange();
   const targetLabels = {};
   for (const g of allGroups) {
     if (selectedGroupIds.has(g.id)) targetLabels[g.id] = g.subject || g.id;
@@ -3795,8 +3882,7 @@ async function scheduleSelectedGroups() {
         ...(mediaList ? { media: mediaList } : {}),
         scheduledAt: parsedDate.toISOString(),
         repeat,
-        minDelaySeconds: range.minSec,
-        maxDelaySeconds: range.maxSec,
+        ...customDelayFields(),
       }),
     });
     const data = await res.json();
@@ -4187,24 +4273,6 @@ function insertDirectEmoji(emoji) {
   toggleDirectEmojiBar(false);
 }
 
-function toggleDirectScheduleStrip(forceOpen) {
-  const strip = document.getElementById('directScheduleStrip');
-  if (!strip) return;
-  const open = typeof forceOpen === 'boolean' ? forceOpen : strip.classList.contains('hidden');
-  strip.classList.toggle('hidden', !open);
-  const hBtn = document.getElementById('directScheduleHeaderBtn');
-  if (hBtn) hBtn.classList.toggle('active-soft', open);
-}
-
-function setSingleRepeat(val) {
-  const safeVal = ['once', 'daily', 'weekly', 'monthly'].includes(val) ? val : 'once';
-  const sel = document.getElementById('singleScheduleRepeatInput');
-  if (sel) sel.value = safeVal;
-  document.querySelectorAll('#singleRepeatPills .wa-repeat-pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-repeat') === safeVal);
-  });
-}
-
 function toggleDirectDrawer(forceOpen) {
   const drawer = document.getElementById('directActivityDrawer');
   if (!drawer) return;
@@ -4212,6 +4280,7 @@ function toggleDirectDrawer(forceOpen) {
   drawer.classList.toggle('hidden', !open);
   const btn = document.getElementById('directDrawerToggleBtn');
   if (btn) btn.classList.toggle('active-soft', open);
+  syncChatListVisibility();
 }
 
 function setActivityDrawerTab(tab) {
@@ -4555,6 +4624,16 @@ async function sendSingle(e) {
     return;
   }
   if (sendBtn) sendBtn.disabled = true;
+  if (isChatScheduleOpen('single')) {
+    const saved = await scheduleChatMessage('single', { target: phone, message, mediaList, showStatus: setDirectStatus });
+    if (saved) {
+      msgEl.value = '';
+      autoResizeTextarea(msgEl);
+      clearMediaSelection('single');
+    }
+    sendBtn.disabled = false;
+    return;
+  }
   setDirectStatus('Sending...');
   try {
     const res = await apiFetch('/api/send', {
@@ -4594,63 +4673,8 @@ async function sendSingle(e) {
   }
 }
 
-async function scheduleSingleMessage() {
-  const phoneEl = document.getElementById('phoneInput');
-  const msgEl = document.getElementById('msgInput');
-  const phone = phoneEl ? phoneEl.value.trim() : '';
-  const message = msgEl ? msgEl.value.trim() : '';
-  const mediaList = buildMediaListForRequest('single');
-  if (!phone) {
-    setDirectStatus('Enter a phone number.');
-    if (phoneEl) phoneEl.focus();
-    return;
-  }
-  if (!message && !mediaList) {
-    setDirectStatus('Enter a message or attach a file.');
-    if (msgEl) msgEl.focus();
-    return;
-  }
-  const rawTime = document.getElementById('singleScheduleTimeInput').value;
-  const parsedDate = rawTime ? new Date(rawTime) : null;
-  if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
-    setDirectStatus('Select a valid date and time.');
-    return;
-  }
-  const repeat = document.getElementById('singleScheduleRepeatInput').value || 'once';
-  setDirectStatus('Saving...');
-  try {
-    const res = await apiFetch('/api/schedules', {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({
-        targetType: 'single',
-        phone,
-        message,
-        ...(mediaList ? { media: mediaList } : {}),
-        scheduledAt: parsedDate.toISOString(),
-        repeat,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setDirectStatus('Error: ' + (data.error || res.status));
-      return;
-    }
-    setDirectStatus('Scheduled for ' + new Date(data.schedule.scheduledAt).toLocaleString() + '.');
-    if (msgEl) {
-      msgEl.value = '';
-      autoResizeTextarea(msgEl);
-    }
-    clearMediaSelection('single');
-    refreshFeeds();
-  } catch (err) {
-    setDirectStatus('Request failed: ' + err.message);
-  }
-}
-
 function renderInboxList(messages) {
   allInboxMessages = Array.isArray(messages) ? messages : [];
-  setRailBadge('navInboxBadge', allInboxMessages.length);
   const incCountEl = document.getElementById('drawerIncomingCount');
   if (incCountEl) incCountEl.textContent = String(allInboxMessages.length);
 
@@ -4813,8 +4837,19 @@ function renderSchedulesList(schedules) {
     container.appendChild(empty);
     return;
   }
+  container.append(...buildScheduleItems(schedules));
+}
+
+const OWN_SCHEDULES = { base: '/api/schedules/', refresh: () => refreshFeeds() };
+
+/** One row per schedule. `target` says whose schedules these are: the address of the API and what to reload. */
+function buildScheduleItems(schedules, target = OWN_SCHEDULES) {
+  const items = [];
   const repeatLabels = { once: 'Once', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
-  for (const s of schedules) {
+  // Upcoming first, then the finished ones with the latest on top.
+  const done = schedules.filter((s) => s.status === 'completed')
+    .sort((a, b) => Date.parse(b.lastRunAt || b.scheduledAt) - Date.parse(a.lastRunAt || a.scheduledAt));
+  for (const s of [...schedules.filter((x) => x.status !== 'completed'), ...done]) {
     const item = document.createElement('div');
     item.className = 'feed-item';
 
@@ -4823,7 +4858,8 @@ function renderSchedulesList(schedules) {
     left.style.minWidth = '200px';
 
     const targetNames = Array.isArray(s.targets) ? s.targets.map((t) => t.label || t.phone || t.jid) : [];
-    const previewTargets = targetNames.slice(0, 3).join(', ') + (targetNames.length > 3 ? (' +' + (targetNames.length - 3) + ' more') : '');
+    const targetCount = s.targetCount ?? targetNames.length;
+    const previewTargets = targetNames.slice(0, 3).join(', ') + (targetCount > 3 ? (' +' + (targetCount - 3) + ' more') : '');
     const title = document.createElement('div');
     title.className = 'feed-title';
     title.textContent = previewTargets;
@@ -4833,7 +4869,7 @@ function renderSchedulesList(schedules) {
     const whenStr = new Date(s.scheduledAt).toLocaleString();
     const repStr = repeatLabels[s.repeat] || s.repeat || 'once';
     timeLine.textContent = whenStr + ' • ' + repStr + (s.runCount ? (' • Sent ' + s.runCount + ' times') : '')
-      + (s.createdBy && currentUser?.role === 'admin' ? (' • By ' + s.createdBy) : '');
+      + (s.createdBy ? (' • By ' + s.createdBy) : '');
 
     const body = document.createElement('div');
     body.className = 'feed-body';
@@ -4864,59 +4900,74 @@ function renderSchedulesList(schedules) {
     st.textContent = s.status || 'pending';
     actions.appendChild(st);
 
-    const runBtn = document.createElement('button');
-    runBtn.type = 'button';
-    runBtn.className = 'secondary small';
-    runBtn.textContent = 'Run Now';
-    runBtn.addEventListener('click', () => runScheduleNow(s.id));
-    actions.appendChild(runBtn);
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'danger small';
-    delBtn.textContent = 'Delete';
-    delBtn.addEventListener('click', () => deleteScheduleItem(s.id));
-    actions.appendChild(delBtn);
+    if (s.status !== 'completed') {
+      addQueueButton(actions, 'Edit', 'secondary', () => openScheduleEdit(s, previewTargets, target));
+      addQueueButton(actions, 'Run now', 'secondary', () => runScheduleNow(s.id, target));
+      addQueueButton(actions, 'Delete', 'danger', () => deleteScheduleItem(s.id, target));
+    }
 
     item.appendChild(left);
     item.appendChild(actions);
-    container.appendChild(item);
+    items.push(item);
   }
+  return items;
 }
 
-async function runScheduleNow(id) {
+let editingSchedule = null;
+let editingScheduleTarget = OWN_SCHEDULES;
+
+function openScheduleEdit(schedule, targets, target) {
+  editingSchedule = schedule;
+  editingScheduleTarget = target;
+  document.getElementById('scheduleEditInfo').textContent = 'To ' + targets;
+  document.getElementById('scheduleEditText').value = schedule.message || '';
+  document.getElementById('scheduleEditTime').value = formatLocalDateTimeInput(new Date(schedule.scheduledAt));
+  document.getElementById('scheduleEditRepeat').value = schedule.repeat;
+  document.getElementById('scheduleEditError').textContent = '';
+  document.getElementById('scheduleEditDialog').showModal();
+  document.getElementById('scheduleEditText').focus();
+}
+
+async function saveScheduleEdit(event) {
+  event.preventDefault();
+  const saveBtn = document.getElementById('scheduleEditSave');
+  const time = document.getElementById('scheduleEditTime').value;
+  const changes = {
+    message: document.getElementById('scheduleEditText').value,
+    repeat: document.getElementById('scheduleEditRepeat').value,
+  };
+  if (time !== formatLocalDateTimeInput(new Date(editingSchedule.scheduledAt))) {
+    changes.scheduledAt = new Date(time).toISOString();
+  }
+  saveBtn.disabled = true;
   try {
-    const res = await apiFetch('/api/schedules/' + encodeURIComponent(id) + '/run', {
-      method: 'POST',
-      headers: getHeaders(),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      alert('Error: ' + (data.error || res.status));
-      return;
-    }
-    refreshAll();
+    await apiJson(editingScheduleTarget.base + encodeURIComponent(editingSchedule.id), 'PUT', changes);
+    document.getElementById('scheduleEditDialog').close();
+    void editingScheduleTarget.refresh();
   } catch (err) {
-    alert('Request failed: ' + err.message);
+    document.getElementById('scheduleEditError').textContent = err.message;
+  } finally {
+    saveBtn.disabled = false;
   }
 }
 
-async function deleteScheduleItem(id) {
+async function runScheduleNow(id, target) {
+  try {
+    await apiJson(target.base + encodeURIComponent(id) + '/run', 'POST');
+  } catch (err) {
+    alert('Could not run: ' + err.message);
+  }
+  void target.refresh();
+}
+
+async function deleteScheduleItem(id, target) {
   if (!confirm('Delete this schedule?')) return;
   try {
-    const res = await apiFetch('/api/schedules/' + encodeURIComponent(id), {
-      method: 'DELETE',
-      headers: getHeaders(),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      alert('Error: ' + (data.error || res.status));
-      return;
-    }
-    refreshFeeds();
+    await apiJson(target.base + encodeURIComponent(id), 'DELETE');
   } catch (err) {
-    alert('Request failed: ' + err.message);
+    alert('Could not delete: ' + err.message);
   }
+  void target.refresh();
 }
 
 async function refreshFeeds() {
@@ -4967,39 +5018,34 @@ async function applyStatusState(data, preloadedQrDataUrl) {
   const limitTxt = q.dailyLimit > 0 ? q.dailyLimit : '∞';
 
   const queuedCount = (q.queued || 0) + (q.sending || 0);
-  const sentCount = q.sent || 0;
-  const totalRun = queuedCount + sentCount;
-  const pct = totalRun > 0 ? Math.min(100, Math.round((sentCount / totalRun) * 100)) : 0;
-  const ring = document.getElementById('queueProgressRing');
-  const ringPct = document.getElementById('queueProgressPct');
   const qPill = document.getElementById('queueLiveStatePill');
-  const qHead = document.getElementById('queueLiveHeadline');
-  const qSub = document.getElementById('queueLiveSub');
-  if (ring) ring.style.setProperty('--pct', String(pct));
-  if (ringPct) ringPct.textContent = pct + '%';
-  if (document.getElementById('qTileQueued')) document.getElementById('qTileQueued').textContent = String(queuedCount);
-  if (document.getElementById('qTileSent')) document.getElementById('qTileSent').textContent = String(sentCount);
-  if (document.getElementById('qTileDaily')) document.getElementById('qTileDaily').textContent = (q.dailySent || 0) + '/' + limitTxt;
-  if (qPill) {
-    if (q.manualPaused || q.pausedReason) {
-      qPill.textContent = 'Paused';
-      qPill.className = 'pill status-failed';
-    } else if (queuedCount > 0) {
-      qPill.textContent = 'Active';
-      qPill.className = 'pill status-queued';
-    } else {
-      qPill.textContent = 'Ready';
-      qPill.className = 'pill status-sent';
-    }
+  document.getElementById('qTileQueued').textContent = String(queuedCount);
+  document.getElementById('qTileDaily').textContent = (q.dailySent || 0) + ' / ' + limitTxt;
+  document.getElementById('queueClearBtn').disabled = !q.queued;
+  document.getElementById('queuePauseBtn').disabled = Boolean(q.manualPaused);
+  document.getElementById('queueResumeBtn').disabled = !q.manualPaused;
+  setRailBadge('navQueueBadge', queuedCount);
+  let nextText = '-';
+  if (q.manualPaused) {
+    qPill.textContent = 'All paused';
+    qPill.className = 'pill status-failed';
+  } else if (q.pausedReason) {
+    qPill.textContent = 'On hold';
+    qPill.className = 'pill status-failed';
+  } else if (queuedCount > 0) {
+    qPill.textContent = 'Active';
+    qPill.className = 'pill status-queued';
+  } else {
+    qPill.textContent = 'Ready';
+    qPill.className = 'pill status-sent';
   }
-  if (qHead) {
-    qHead.textContent = queuedCount > 0 ? ('Sending ' + sentCount + ' / ' + totalRun) : 'Idle';
-  }
-  if (qSub) {
-    qSub.textContent = q.pausedReason
-      ? q.pausedReason
-      : (q.nextSendInSeconds > 0 ? ('Next message in ' + q.nextSendInSeconds + 's') : '');
-  }
+  if (!q.manualPaused && q.nextSendAt) nextText = new Date(q.nextSendAt).toLocaleTimeString();
+  document.getElementById('queueLiveSub').textContent = nextText;
+  // The reason for a hold, such as a lost connection. "All paused" already says it for a manual pause.
+  document.getElementById('queueMsg').textContent = q.manualPaused ? '' : (q.pausedReason || '');
+  document.getElementById('broadcastQueueText').textContent = queuedCount > 0
+    ? (queuedCount + ' waiting' + (q.manualPaused ? ', all paused.' : '.'))
+    : 'Nothing waiting.';
 
   const minSec = q.minDelaySeconds ?? 3.5;
   const maxSec = q.maxDelaySeconds ?? 7.5;
@@ -5011,7 +5057,7 @@ async function applyStatusState(data, preloadedQrDataUrl) {
     if (document.getElementById('dailyLimitInput')) document.getElementById('dailyLimitInput').value = q.dailyLimit ?? 500;
     delayInputsInitialized = true;
   }
-  if (!groupDelayEdited) {
+  if (!document.getElementById('groupCustomDelay').checked) {
     if (document.getElementById('groupMinDelayInput')) document.getElementById('groupMinDelayInput').value = minSec;
     if (document.getElementById('groupMaxDelayInput')) document.getElementById('groupMaxDelayInput').value = maxSec;
   }
@@ -5026,6 +5072,9 @@ async function applyStatusState(data, preloadedQrDataUrl) {
   const quickQrText = document.getElementById('quickQrStatusText');
 
   qrBox.classList.toggle('is-connected', conn.status === 'connected');
+  // Unlinked here, in another window or from the phone: no account means no data to show.
+  if (conn.status === 'connected') accountDataCleared = false;
+  else if ((conn.status === 'qr' || conn.status === 'logged_out') && !accountDataCleared) clearAccountData();
   if (conn.status === 'connected') {
     const user = conn.user || {};
     myOwnNormalizedJid = user.id ? normalizeReactionSenderKey(user.id) : '';
@@ -5177,6 +5226,7 @@ function connectEventsStream() {
       );
       if (Array.isArray(payload.inbox)) renderInboxList(payload.inbox);
       if (Array.isArray(payload.jobs)) renderRecentJobs(payload.jobs);
+      if (Array.isArray(payload.queues)) renderQueues(payload.queues);
       if (Array.isArray(payload.schedules)) renderSchedulesList(payload.schedules);
       if (payload.memberAdd) renderAddMembersStatus(payload.memberAdd);
       if (payload.chatSummary) {
@@ -5237,8 +5287,67 @@ async function resumeMessageQueue() {
   }
 }
 
+async function clearMessageQueue() {
+  if (!confirm('Delete all messages waiting in your queue? They will not be sent.')) return;
+  try {
+    const { deleted } = await apiJson('/api/queue', 'DELETE');
+    if (deleted === 0) alert('You have no messages waiting in the queue.');
+    refreshAll();
+  } catch (err) {
+    alert('Could not delete: ' + err.message);
+  }
+}
+
+let accountDataCleared = false;
+
+/** Remove everything of the unlinked account from this page: lists, open chat, drafts and selections. */
+function clearAccountData() {
+  accountDataCleared = true;
+  allChats = [];
+  allContacts = [];
+  allGroups = [];
+  allAutoGroups = [];
+  activeChatJid = '';
+  activeChatMessages = [];
+  activeChatAvatarLoadedFor = '';
+  myAvatarLoadedFor = '';
+  directChatHistory = [];
+  directHistoryJid = '';
+  lastRenderedGroupListKey = '';
+  lastRenderedLiveChatKey = '';
+  lastChatVersion = -1;
+  activeGroupFilter = { type: 'all', id: 'all', name: 'All' };
+  filterDropdownOpen = false;
+  activeNoteId = '';
+  selectedGroupIds.clear();
+  autoSyncedChatJids.clear();
+  failedAvatarJids.clear();
+  loadedAvatarJids.clear();
+  groupsAutoLoaded = false;
+  chatsBootstrapped = false;
+  clearCachedData();
+  persistUiSessionState();
+  for (const id of ['chatMessageInput', 'phoneInput', 'msgInput', 'groupMsgInput', 'groupSearchInput']) {
+    document.getElementById(id).value = '';
+  }
+  for (const id of ['groupSendResult', 'sendResult', 'chatSendStatus']) {
+    document.getElementById(id).textContent = '';
+  }
+  for (const slot of Object.keys(selectedMedia)) clearMediaSelection(slot);
+  setChatReply(null);
+  updateGroupCharCount();
+  for (const slot of ['chat', 'single']) toggleChatSchedule(slot, false);
+  renderInboxList([]);
+  renderRecentJobs([]);
+  renderGroupFilterBar();
+  renderGroupList();
+  renderLiveChatHeader();
+  renderLiveChatMessages();
+  void loadNotes();
+}
+
 async function logoutWa() {
-  if (!confirm('Unlink this WhatsApp account and generate a new QR code?')) return;
+  if (!confirm('Unlink this WhatsApp account?\n\nThis deletes all chats, waiting messages and saved group notes from this panel. Schedules and the sent log are kept.')) return;
   try {
     const res = await apiFetch('/api/logout', { method: 'POST', headers: getHeaders() });
     if (!res.ok) {
@@ -5246,25 +5355,9 @@ async function logoutWa() {
       alert('Logout error: ' + (data.error || res.status));
       return;
     }
-    allChats = [];
-    allGroups = [];
-    allAutoGroups = [];
-    activeChatJid = '';
-    activeChatMessages = [];
-    activeChatAvatarLoadedFor = '';
-    lastRenderedGroupListKey = '';
-    lastRenderedLiveChatKey = '';
+    clearAccountData();
     lastRenderedQrDataUrl = '';
-    clearCachedData();
-    activeGroupFilter = { type: 'all', id: 'all', name: 'All' };
-    filterDropdownOpen = false;
-    selectedGroupIds.clear();
-    groupsAutoLoaded = false;
     document.getElementById('pairCodeResult').classList.add('hidden');
-    renderGroupFilterBar();
-    renderGroupList();
-    renderLiveChatHeader();
-    renderLiveChatMessages();
     switchTab('connection');
     refreshAll();
   } catch (err) {
@@ -5285,6 +5378,291 @@ async function loadVersionInfo() {
     // Ignore transient startup failures
   }
 }
+
+// ===== QUEUE =====
+const QUEUE_STATUS = {
+  sending: ['Sending', 'status-sent'],
+  waiting: ['Waiting', 'status-queued'],
+  paused: ['Paused', 'status-failed'],
+};
+const QUEUE_MESSAGE_STATUS = {
+  sending: ['Sending', 'status-sent'],
+  queued: ['Waiting', 'status-queued'],
+  failed: ['Failed', 'status-failed'],
+  sent: ['Sent', 'status-sent'],
+};
+/** Whose queues are shown: the address of the API, where they go, what to reload, and which one is unfolded. */
+const OWN_QUEUES = {
+  base: '/api/queue/',
+  msgId: 'queueMsg',
+  refresh: () => refreshQueues(),
+  getList: () => document.getElementById('queueList'),
+  openId: '',
+  json: '',
+};
+
+async function queueAction(target, path, method = 'POST') {
+  const msg = document.getElementById(target.msgId);
+  try {
+    await apiJson(target.base + path, method);
+    msg.textContent = '';
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+  void target.refresh();
+}
+
+async function refreshQueues() {
+  try {
+    renderQueues((await apiJson('/api/queue')).queues);
+  } catch {
+    // The live stream repeats this shortly.
+  }
+}
+
+function addQueueButton(parent, label, className, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className + ' small';
+  btn.textContent = label;
+  btn.addEventListener('click', onClick);
+  parent.appendChild(btn);
+  return btn;
+}
+
+function appendText(parent, tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  parent.appendChild(el);
+  return el;
+}
+
+function renderQueues(queues, target = OWN_QUEUES) {
+  const json = JSON.stringify(queues);
+  if (json === target.json) return;
+  target.json = json;
+  const list = target.getList();
+  // Keep the open message table in place until its new rows arrive.
+  const oldDetail = list.querySelector('.queue-detail');
+  list.innerHTML = '';
+  if (!queues.some((q) => q.id === target.openId)) target.openId = '';
+  if (queues.length === 0) {
+    appendText(list, 'div', 'card muted', 'No messages waiting.');
+    return;
+  }
+  queues.forEach((q, index) => {
+    const path = encodeURIComponent(q.id);
+    const card = document.createElement('div');
+    card.className = 'card queue-card';
+    card.dataset.queueId = q.id;
+
+    const head = document.createElement('div');
+    head.className = 'queue-head';
+    const title = document.createElement('div');
+    title.className = 'title-line';
+    appendText(title, 'strong', '', q.source || 'Message');
+    addStatusPill(title, ...QUEUE_STATUS[q.status]);
+    appendText(title, 'span', 'muted', (q.sentBy || 'Unknown') + ' \u00b7 ' + new Date(q.createdAt).toLocaleString());
+    const actions = document.createElement('div');
+    actions.className = 'header-actions';
+    if (q.status === 'paused') {
+      addQueueButton(actions, 'Resume', 'green', () => queueAction(target, path + '/resume'));
+    } else {
+      addQueueButton(actions, 'Pause', 'secondary', () => queueAction(target, path + '/pause'));
+    }
+    if (index > 0) addQueueButton(actions, 'Send first', 'secondary', () => queueAction(target, path + '/first'));
+    if (!q.mixed) {
+      addQueueButton(actions, 'Edit', 'secondary', () => {
+        openQueueEdit(target, path, q.message, 'Changes the ' + q.waiting + ' waiting. Messages already sent stay as they are.');
+      });
+    }
+    const viewBtn = addQueueButton(actions, target.openId === q.id ? 'Hide messages' : 'View messages', 'secondary', () => {
+      target.openId = target.openId === q.id ? '' : q.id;
+      target.json = '';
+      renderQueues(queues, target);
+    });
+    viewBtn.setAttribute('aria-expanded', String(target.openId === q.id));
+    addQueueButton(actions, 'Delete', 'danger', () => {
+      if (confirm('Delete the ' + q.waiting + ' waiting in this queue? They will not be sent.')) void queueAction(target, path, 'DELETE');
+    });
+    head.append(title, actions);
+    card.appendChild(head);
+
+    const file = q.media ? '[' + (q.media.fileName || q.media.kind) + '] ' : '';
+    appendText(card, 'div', 'queue-text', file + q.message);
+
+    const done = q.total - q.waiting;
+    const progress = document.createElement('div');
+    progress.className = 'queue-progress';
+    const bar = document.createElement('div');
+    bar.className = 'queue-bar';
+    const fill = document.createElement('div');
+    fill.style.width = (done / q.total * 100) + '%';
+    bar.appendChild(fill);
+    progress.appendChild(bar);
+    appendText(progress, 'span', 'muted', q.sent + ' of ' + q.total + ' sent, ' + q.waiting + ' waiting'
+      + (q.failed ? ', ' + q.failed + ' failed' : ''));
+    card.appendChild(progress);
+
+    if (target.openId === q.id) {
+      const detail = oldDetail?.dataset.queueId === q.id ? oldDetail : document.createElement('div');
+      detail.className = 'queue-detail table-wrap';
+      detail.dataset.queueId = q.id;
+      card.appendChild(detail);
+      void loadQueueMessages(target, q.id, detail);
+    }
+    list.appendChild(card);
+  });
+}
+
+let queueEditPath = '';
+let queueEditTarget = OWN_QUEUES;
+
+function openQueueEdit(target, path, message, info) {
+  queueEditPath = path;
+  queueEditTarget = target;
+  document.getElementById('queueEditInfo').textContent = info;
+  document.getElementById('queueEditText').value = message;
+  document.getElementById('queueEditError').textContent = '';
+  document.getElementById('queueEditDialog').showModal();
+  document.getElementById('queueEditText').focus();
+}
+
+async function saveQueueEdit(event) {
+  event.preventDefault();
+  const saveBtn = document.getElementById('queueEditSave');
+  saveBtn.disabled = true;
+  try {
+    await apiJson(queueEditTarget.base + queueEditPath, 'PUT', { message: document.getElementById('queueEditText').value });
+    document.getElementById('queueEditDialog').close();
+    void queueEditTarget.refresh();
+  } catch (err) {
+    document.getElementById('queueEditError').textContent = err.message;
+  } finally {
+    saveBtn.disabled = false;
+  }
+}
+
+async function loadQueueMessages(target, queueId, detail) {
+  const path = encodeURIComponent(queueId) + '/messages';
+  let data;
+  try {
+    data = await apiJson(target.base + path);
+  } catch (err) {
+    detail.textContent = err.message;
+    return;
+  }
+  const table = document.createElement('table');
+  table.className = 'data-table';
+  table.innerHTML = '<thead><tr><th>To</th><th>Message</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody></tbody>';
+  const tbody = table.querySelector('tbody');
+  for (const m of data.messages) {
+    const row = document.createElement('tr');
+    const to = addCell(row, m.name || m.to, 'break');
+    if (m.name && m.name !== m.to) appendText(to, 'div', 'mono muted', m.to);
+    const file = m.media ? '[' + (m.media.fileName || m.media.kind) + '] ' : '';
+    addCell(row, (file + m.message).slice(0, 120), 'muted break');
+    const status = addCell(row, '');
+    addStatusPill(status, ...QUEUE_MESSAGE_STATUS[m.status]);
+    if (m.error) appendText(status, 'div', 'muted', m.error);
+    const actions = addCell(row, '', 'table-actions');
+    if (m.status === 'queued') {
+      const messagePath = path + '/' + encodeURIComponent(m.id);
+      addQueueButton(actions, 'Edit', 'secondary', () => openQueueEdit(target, messagePath, m.message, 'To ' + (m.name || m.to)));
+      addQueueButton(actions, 'Delete', 'danger', () => queueAction(target, messagePath, 'DELETE'));
+    }
+    tbody.appendChild(row);
+  }
+  detail.replaceChildren(table);
+  if (data.total > data.messages.length) {
+    appendText(detail, 'div', 'msg', 'Showing ' + data.messages.length + ' of ' + data.total + ' messages.');
+  }
+}
+
+// ===== MASTER PANEL =====
+const MASTER_REFRESH_MS = 5_000;
+let masterAccounts = [];
+let renderedMasterJson = '';
+const masterSections = new Map();
+
+async function loadMasterPanel() {
+  try {
+    masterAccounts = (await apiJson('/api/master/accounts')).accounts;
+    document.getElementById('masterMsg').textContent = '';
+  } catch (err) {
+    document.getElementById('masterMsg').textContent = err.message;
+    return;
+  }
+  renderMasterPanel();
+}
+
+/** The part of the page for one admin. It is kept, so an unfolded queue stays open on refresh. */
+function getMasterSection(id) {
+  if (!masterSections.has(id)) {
+    const el = document.createElement('section');
+    el.className = 'master-account';
+    const head = document.createElement('div');
+    head.className = 'title-line';
+    const list = document.createElement('div');
+    el.append(head, list);
+    const base = '/api/master/accounts/' + encodeURIComponent(id);
+    masterSections.set(id, {
+      el,
+      head,
+      list,
+      schedules: { base: base + '/schedules/', refresh: loadMasterPanel },
+      queues: { base: base + '/queue/', msgId: 'masterMsg', refresh: loadMasterPanel, getList: () => list, openId: '', json: '' },
+    });
+  }
+  return masterSections.get(id);
+}
+
+function renderMasterPanel() {
+  const select = document.getElementById('masterAdmin');
+  const showSchedules = document.getElementById('masterSchedules').checked;
+  const json = JSON.stringify([masterAccounts, select.value, showSchedules]);
+  if (json === renderedMasterJson) return;
+
+  const chosen = masterAccounts.some((a) => a.id === select.value) ? select.value : '';
+  select.replaceChildren(new Option('All admins', ''), ...masterAccounts.map((a) => new Option(a.username, a.id)));
+  select.value = chosen;
+  renderedMasterJson = JSON.stringify([masterAccounts, chosen, showSchedules]);
+
+  const sum = (count) => masterAccounts.reduce((total, a) => total + count(a), 0);
+  document.getElementById('masterConnected').textContent = masterAccounts.filter((a) => a.whatsapp.connected).length + ' / ' + masterAccounts.length;
+  document.getElementById('masterWaiting').textContent = sum((a) => a.queues.reduce((n, q) => n + q.waiting, 0)).toLocaleString();
+  document.getElementById('masterPending').textContent = sum((a) => a.schedules.filter((s) => s.status === 'pending').length).toLocaleString();
+
+  // Without a filter, only admins that have something to show.
+  const shown = masterAccounts.filter((a) => (chosen ? a.id === chosen : (showSchedules ? a.schedules : a.queues).length > 0));
+  const container = document.getElementById('masterList');
+  container.replaceChildren();
+  for (const account of shown) {
+    const section = getMasterSection(account.id);
+    section.head.replaceChildren();
+    appendText(section.head, 'h3', '', account.username);
+    if (account.disabled) addStatusPill(section.head, 'Disabled', 'status-failed');
+    else addStatusPill(section.head, account.whatsapp.connected ? account.whatsapp.number || 'Connected' : 'Not connected', account.whatsapp.connected ? 'status-sent' : 'status-queued');
+    if (account.operators.length > 0) appendText(section.head, 'span', 'muted', 'Operators: ' + account.operators.join(', '));
+
+    if (showSchedules) {
+      section.queues.json = '';
+      section.list.className = 'card feed-list';
+      section.list.replaceChildren(...buildScheduleItems(account.schedules, section.schedules));
+      if (account.schedules.length === 0) appendText(section.list, 'div', 'muted', 'No scheduled messages.');
+    } else {
+      section.list.className = 'queue-list';
+      renderQueues(account.queues, section.queues);
+    }
+    container.appendChild(section.el);
+  }
+  if (shown.length === 0) appendText(container, 'div', 'card muted', showSchedules ? 'No scheduled messages.' : 'No broadcasts waiting.');
+}
+
+setInterval(() => {
+  if (activeTab === 'master' && !document.hidden) void loadMasterPanel();
+}, MASTER_REFRESH_MS);
 
 // ===== DASHBOARD AND SENT LOG (ADMIN) =====
 const SENT_PAGE_SIZE = 50;
@@ -5362,7 +5740,7 @@ async function loadDashboard() {
   setStat('statRecipients', data.totals.recipients);
   setStat('statPending', data.queue.pending);
   document.getElementById('statDaily').textContent = data.queue.dailySent.toLocaleString()
-    + ' / ' + (data.queue.dailyLimit > 0 ? data.queue.dailyLimit.toLocaleString() : 'no limit');
+    + ' / ' + (data.queue.dailyLimit > 0 ? data.queue.dailyLimit.toLocaleString() + (currentUser?.role === 'master' ? ' each' : '') : 'no limit');
   document.getElementById('dashChartTitle').textContent = data.days === 1 ? 'Messages sent per hour' : 'Messages sent per day';
   renderSentChart(data.buckets, data.days === 1);
 
@@ -5493,17 +5871,33 @@ async function apiJson(url, method = 'GET', body = undefined) {
   return data;
 }
 
+const ROLE_NAMES = { master: 'Master', admin: 'Admin', operator: 'Operator' };
+
 async function loadCurrentUser() {
   try {
     currentUser = (await apiJson('/api/auth/me')).user;
   } catch {
     return;
   }
-  const isAdmin = currentUser.role === 'admin';
+  const isMaster = currentUser.role === 'master';
+  const isAdmin = isMaster || currentUser.role === 'admin';
   document.getElementById('accountName').textContent = currentUser.username;
-  document.getElementById('accountRole').textContent = isAdmin ? 'Admin' : 'Operator';
+  document.getElementById('sidebarAvatarInitial').textContent = getInitials(currentUser.username);
+  document.getElementById('accountRole').textContent = ROLE_NAMES[currentUser.role];
   document.getElementById('accountBox').classList.remove('hidden');
+  document.getElementById('navAdminHeading').textContent = isMaster ? 'Master' : 'Account';
   document.querySelectorAll('.admin-only').forEach((el) => el.classList.toggle('hidden', !isAdmin));
+  document.querySelectorAll('.master-only').forEach((el) => el.classList.toggle('hidden', !isMaster));
+  if (isMaster) {
+    // The reports of the master cover every admin, without their chats.
+    for (const option of [...document.getElementById('sentSource').options]) {
+      if (['Chat', 'Direct', 'Forward'].includes(option.value)) option.remove();
+    }
+  }
+  if (currentUser.role === 'operator' && !currentUser.adminId) {
+    document.getElementById('quickQrStatusText').textContent = 'You are not assigned to an admin yet.';
+    document.getElementById('quickQrBanner').classList.remove('hidden');
+  }
   if (restoredAdminTab) switchTab(restoredAdminTab);
   else if (isAdmin && !hasSavedTab && activeTab === 'chats' && !activeChatJid) switchTab('dashboard');
   restoredAdminTab = '';
@@ -5614,13 +6008,18 @@ async function loadUsers() {
     document.getElementById('usersMsg').textContent = err.message;
     return;
   }
+  setAdminOptions('newUserAdmin', users);
+  setAdminOptions('roleAdmin', users);
   tbody.innerHTML = '';
   for (const user of users) {
     const row = document.createElement('tr');
     addCell(row, user.username, 'strong');
-    addCell(row, user.role === 'admin' ? 'Admin' : 'Operator');
+    addCell(row, ROLE_NAMES[user.role]);
     addStatusPill(addCell(row, ''), user.twoFactor ? 'On' : 'Not set up', user.twoFactor ? 'status-sent' : 'status-queued');
     addStatusPill(addCell(row, ''), user.disabled ? 'Disabled' : 'Active', user.disabled ? 'status-failed' : 'status-sent');
+    const phone = user.whatsapp;
+    if (user.role === 'operator') addCell(row, users.find((u) => u.id === user.adminId)?.username || 'Nobody yet');
+    else addStatusPill(addCell(row, ''), phone?.connected ? phone.number || 'Connected' : 'Not connected', phone?.connected ? 'status-sent' : 'status-queued');
     addCell(row, user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : '–', 'muted nowrap');
 
     const actions = addCell(row, '', 'table-actions');
@@ -5634,19 +6033,68 @@ async function loadUsers() {
     };
     const path = '/api/users/' + encodeURIComponent(user.id);
     if (user.id !== currentUser?.id) {
-      const nextRole = user.role === 'admin' ? 'operator' : 'admin';
-      addAction('Make ' + nextRole, 'secondary', () => runUserAction(path, 'PUT', { role: nextRole }, 'Make ' + user.username + ' an ' + nextRole + '?'));
-      addAction('Set password', 'secondary', () => openPasswordDialog(user));
+      addAction('Change role', 'secondary', () => openRoleDialog(user));
+      addAction('Reset password', 'secondary', () => openPasswordDialog(user));
     }
     if (user.twoFactor) {
       addAction('Reset 2FA', 'secondary', () => runUserAction(path + '/reset-2fa', 'POST', {}, 'Reset 2FA for ' + user.username + '? They will be signed out and must scan a new QR code.'));
     }
     if (user.id !== currentUser?.id) {
-      addAction(user.disabled ? 'Enable' : 'Disable', 'secondary', () => runUserAction(path, 'PUT', { disabled: !user.disabled }, (user.disabled ? 'Enable ' : 'Disable ') + user.username + '?'));
-      addAction('Delete', 'danger', () => runUserAction(path, 'DELETE', undefined, 'Delete ' + user.username + '?'));
+      addAction(user.disabled ? 'Enable' : 'Disable', 'secondary', () => runUserAction(path, 'PUT', { disabled: !user.disabled }, user.disabled ? 'Enable ' + user.username + '?' : 'Disable ' + user.username + (user.role === 'operator' ? '?' : '? Their waiting messages and schedules stop until you enable them again. Their operators cannot work either.')));
+      addAction('Delete', 'danger', () => runUserAction(path, 'DELETE', undefined, 'Delete ' + user.username + (user.role === 'operator' ? '?' : '? Their WhatsApp is unlinked, and their chats, queue, schedules and notes are deleted. Their operators need another admin.')));
     }
     tbody.appendChild(row);
   }
+}
+
+/** Everyone with a WhatsApp account can have operators. */
+function setAdminOptions(selectId, users) {
+  const select = document.getElementById(selectId);
+  const selected = select.value;
+  select.replaceChildren(...users.filter((u) => u.role !== 'operator')
+    .sort((a, b) => (a.role === 'master') - (b.role === 'master'))
+    .map((u) => new Option(u.username + (u.role === 'master' ? ' (master)' : ''), u.id)));
+  if (users.some((u) => u.id === selected)) select.value = selected;
+}
+
+function updateNewUserAdmin() {
+  document.getElementById('newUserAdminField').classList.toggle('hidden', document.getElementById('newUserRole').value !== 'operator');
+}
+
+let roleUser = null;
+
+function openRoleDialog(user) {
+  roleUser = user;
+  document.getElementById('roleDialogTitle').textContent = 'Role of ' + user.username;
+  document.getElementById('roleSelect').value = user.role;
+  if (user.adminId) document.getElementById('roleAdmin').value = user.adminId;
+  for (const option of document.getElementById('roleAdmin').options) option.disabled = option.value === user.id;
+  document.getElementById('roleMsg').textContent = '';
+  updateRoleDialog();
+  document.getElementById('roleDialog').showModal();
+}
+
+function updateRoleDialog() {
+  const operator = document.getElementById('roleSelect').value === 'operator';
+  document.getElementById('roleAdminField').classList.toggle('hidden', !operator);
+  document.getElementById('roleNote').textContent = operator && roleUser.role === 'admin'
+    ? 'Their own WhatsApp, queue and schedules stop. The data is kept.'
+    : '';
+}
+
+async function saveRole(event) {
+  event.preventDefault();
+  const role = document.getElementById('roleSelect').value;
+  const adminId = document.getElementById('roleAdmin').value;
+  try {
+    await apiJson('/api/users/' + encodeURIComponent(roleUser.id), 'PUT', role === 'operator' ? { role, adminId } : { role });
+    document.getElementById('roleDialog').close();
+    document.getElementById('usersMsg').textContent = 'Saved.';
+  } catch (err) {
+    document.getElementById('roleMsg').textContent = err.message;
+    return;
+  }
+  await loadUsers();
 }
 
 async function runUserAction(url, method, body, question) {
@@ -5670,8 +6118,10 @@ async function createUser(event) {
       username: form.elements.username.value,
       password: form.elements.password.value,
       role: form.elements.role.value,
+      ...(form.elements.role.value === 'operator' ? { adminId: form.elements.adminId.value } : {}),
     });
     form.reset();
+    updateNewUserAdmin();
     msg.textContent = 'User ' + user.username + ' created.';
   } catch (err) {
     msg.textContent = err.message;
@@ -5685,7 +6135,7 @@ function openPasswordDialog(user) {
   const form = document.getElementById('passwordDialogForm');
   form.reset();
   form.dataset.userId = user.id;
-  document.getElementById('passwordDialogTitle').textContent = 'Set password: ' + user.username;
+  document.getElementById('passwordDialogTitle').textContent = 'Reset password: ' + user.username;
   document.getElementById('passwordDialogMsg').textContent = '';
   dialog.showModal();
 }

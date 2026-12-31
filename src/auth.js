@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { atomicWriteJson } from './atomic-fs.js';
 import { base32Encode, generateTotpSecret, totpUri, verifyTotp } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -15,7 +14,12 @@ const MAX_FAILURES_PER_ACCOUNT = 8;
 const MAX_FAILURES_PER_IP = 30;
 const RECOVERY_CODE_COUNT = 8;
 
-export const ROLES = ['admin', 'operator'];
+/**
+ * - `master`: the first account. The only one that manages users. There is always exactly one.
+ * - `admin`: has a WhatsApp account of their own.
+ * - `operator`: works with the WhatsApp account of one admin (`adminId`).
+ */
+export const ASSIGNABLE_ROLES = ['admin', 'operator'];
 export const MIN_PASSWORD_LENGTH = 10;
 
 function httpError(statusCode, message) {
@@ -62,8 +66,33 @@ function checkPassword(value) {
 }
 
 function checkRole(value) {
-  if (!ROLES.includes(value)) throw httpError(400, 'Role must be "admin" or "operator".');
+  if (!ASSIGNABLE_ROLES.includes(value)) throw httpError(400, 'Role must be "admin" or "operator".');
   return value;
+}
+
+/** An operator needs somebody with a WhatsApp account to work for. */
+function checkAdminId(users, adminId) {
+  // The user's own role is changed first, so nobody can be their own admin.
+  if (!users.some((u) => u.id === adminId && u.role !== 'operator')) {
+    throw httpError(400, 'Choose the admin this operator works for.');
+  }
+  return adminId;
+}
+
+/** Operators whose admin is gone wait until the master gives them another one. */
+function releaseOperators(users, adminId) {
+  const operators = users.filter((u) => u.adminId === adminId);
+  for (const operator of operators) operator.adminId = null;
+  return operators.map((u) => u.id);
+}
+
+/** User files from before there was a master: the first admin becomes the master. */
+function ensureMaster(users) {
+  if (users.some((u) => u.role === 'master')) return;
+  const admins = users.filter((u) => u.role === 'admin')
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const master = admins.find((u) => !u.disabled) || admins[0];
+  if (master) master.role = 'master';
 }
 
 function publicUser(user) {
@@ -71,6 +100,7 @@ function publicUser(user) {
     id: user.id,
     username: user.username,
     role: user.role,
+    adminId: user.role === 'operator' ? user.adminId || null : null,
     disabled: Boolean(user.disabled),
     twoFactor: Boolean(user.totpSecret),
     recoveryCodesLeft: user.recoveryCodes?.length || 0,
@@ -81,10 +111,12 @@ function publicUser(user) {
 
 /**
  * Users, passwords, authenticator codes and sessions.
- * Users live in one JSON file; sessions live in memory, so a restart signs everyone out.
+ * Users live in the database; sessions live in memory, so a restart signs everyone out.
+ * `usersFile` is the user file of earlier versions, taken over by `load`.
  */
 export class AuthService {
-  constructor({ usersFile, sessionTtlMs = 12 * 60 * 60 * 1000, now = Date.now }) {
+  constructor({ db, usersFile = null, sessionTtlMs = 12 * 60 * 60 * 1000, now = Date.now }) {
+    this.db = db;
     this.usersFile = usersFile;
     this.sessionTtlMs = sessionTtlMs;
     this.now = now;
@@ -96,36 +128,55 @@ export class AuthService {
     this.dummyHash = null;
   }
 
-  /** Read users from disk. Only a missing file means "no users": a damaged one must not reopen setup. */
   async load() {
-    let raw;
-    try {
-      raw = await fs.readFile(this.usersFile, 'utf8');
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
-      this.users = [];
-      return;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = null;
-    }
-    if (!Array.isArray(parsed?.users)) {
-      throw new Error(`User file is damaged: ${this.usersFile}`);
-    }
-    this.users = parsed.users;
+    if (!this.db.hasImported('users')) await this.#importFile();
+    this.users = this.#read();
   }
 
-  /** Run one change at a time on the latest file content, then save it. */
+  #read() {
+    return this.db.sql('SELECT data FROM users ORDER BY rowid').all().map((row) => JSON.parse(row.data));
+  }
+
+  /** Only a missing file means "no users": a damaged one must not reopen setup. */
+  async #importFile() {
+    let users = [];
+    try {
+      const raw = this.usersFile ? await fs.readFile(this.usersFile, 'utf8') : '{"users":[]}';
+      try {
+        users = JSON.parse(raw)?.users;
+      } catch {
+        users = null;
+      }
+      if (!Array.isArray(users)) throw new Error(`User file is damaged: ${this.usersFile}`);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    ensureMaster(users);
+    this.db.importOnce('users', () => this.#write([], users));
+  }
+
+  /** Save the difference between two lists of users. */
+  #write(before, after) {
+    const old = new Map(before.map((user) => [user.id, JSON.stringify(user)]));
+    const kept = new Set(after.map((user) => user.id));
+    for (const id of old.keys()) {
+      if (!kept.has(id)) this.db.sql('DELETE FROM users WHERE id = ?').run(id);
+    }
+    for (const user of after) {
+      const data = JSON.stringify(user);
+      if (old.get(user.id) === data) continue;
+      this.db.sql(`INSERT INTO users (id, username, data) VALUES (?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET username = excluded.username, data = excluded.data`).run(user.id, user.username, data);
+    }
+  }
+
+  /** Run one change at a time on the latest saved users, then save it. */
   #update(change) {
     const run = this.lock.then(async () => {
       await this.load();
       const draft = structuredClone(this.users);
       const result = await change(draft);
-      await atomicWriteJson(this.usersFile, { users: draft });
-      await fs.chmod(this.usersFile, 0o600);
+      this.db.transaction(() => this.#write(this.users, draft));
       this.users = draft;
       return result;
     });
@@ -184,7 +235,7 @@ export class AuthService {
     const passwordHash = await hashPassword(checkPassword(password));
     const user = await this.#update((users) => {
       if (users.length > 0) throw httpError(409, 'Setup is already complete.');
-      const created = this.#newUser(name, passwordHash, 'admin');
+      const created = this.#newUser(name, passwordHash, 'master');
       users.push(created);
       return created;
     });
@@ -346,35 +397,43 @@ export class AuthService {
       const user = users.find((u) => u.id === id);
       if (!user) throw httpError(404, 'User not found.');
       apply(user, users);
-      if (!users.some((u) => u.role === 'admin' && !u.disabled)) {
-        throw httpError(409, 'At least one active admin is required.');
-      }
       return publicUser(user);
     });
   }
 
-  async createUser({ username, password, role }) {
+  async createUser({ username, password, role, adminId }) {
     const name = normalizeUsername(username);
     checkRole(role);
     const passwordHash = await hashPassword(checkPassword(password));
     return this.#update((users) => {
       if (users.some((u) => u.username === name)) throw httpError(409, 'That username is already taken.');
       const user = this.#newUser(name, passwordHash, role);
+      if (role === 'operator') user.adminId = checkAdminId(users, adminId);
       users.push(user);
       return publicUser(user);
     });
   }
 
-  async updateUser(id, { role, disabled }) {
+  async updateUser(id, { role, adminId, disabled }) {
     if (role !== undefined) checkRole(role);
     if (disabled !== undefined && typeof disabled !== 'boolean') {
       throw httpError(400, 'Field "disabled" must be true or false.');
     }
-    const user = await this.#change(id, (u) => {
+    let released = [];
+    const user = await this.#change(id, (u, users) => {
+      if (u.role === 'master') throw httpError(409, 'The master account cannot be changed.');
       if (role !== undefined) u.role = role;
+      if (u.role === 'operator') {
+        if (role !== undefined || adminId !== undefined) u.adminId = checkAdminId(users, adminId);
+        released = releaseOperators(users, id);
+      } else {
+        delete u.adminId;
+      }
       if (disabled !== undefined) u.disabled = disabled;
     });
-    if (user.disabled) this.#endSessions(id);
+    // Whoever works with another WhatsApp account from now on must not keep a live view of the old one.
+    if (user.disabled || role !== undefined || adminId !== undefined) this.#endSessions(id);
+    for (const operatorId of released) this.#endSessions(operatorId);
     return user;
   }
 
@@ -411,10 +470,13 @@ export class AuthService {
   }
 
   async deleteUser(id) {
+    let released = [];
     const user = await this.#change(id, (u, users) => {
+      if (u.role === 'master') throw httpError(409, 'The master account cannot be deleted.');
       users.splice(users.indexOf(u), 1);
+      released = releaseOperators(users, id);
     });
-    this.#endSessions(id);
+    for (const userId of [id, ...released]) this.#endSessions(userId);
     return user;
   }
 }

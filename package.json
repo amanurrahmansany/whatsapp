@@ -17,7 +17,7 @@
     "autofix": "npm run lint:fix && npm run verify"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",

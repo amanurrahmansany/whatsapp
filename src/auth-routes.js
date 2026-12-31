@@ -34,7 +34,7 @@ function cookieOptions(req) {
  * Routes for signing in, managing users and reading the audit log.
  * Handlers set `res.locals.audit`; the audit middleware in server.js writes it.
  */
-export function createAuthRouter({ auth, audit, requireSession, requireAdmin }) {
+export function createAuthRouter({ auth, audit, accounts = null, requireSession, requireMaster }) {
   const router = express.Router();
   const handle = (fn) => async (req, res, next) => {
     try {
@@ -68,7 +68,7 @@ export function createAuthRouter({ auth, audit, requireSession, requireAdmin }) 
     }
     const { username, password } = req.body || {};
     const result = await auth.setup({ username, password });
-    res.locals.audit = { actor: result.username, action: 'First admin created' };
+    res.locals.audit = { actor: result.username, action: 'Master account created' };
     return sendTicket(res, result);
   }));
 
@@ -125,47 +125,53 @@ export function createAuthRouter({ auth, audit, requireSession, requireAdmin }) 
     res.json({ ok: true });
   }));
 
-  router.get('/audit', requireAdmin, (req, res) => {
+  router.get('/audit', requireMaster, (req, res) => {
     const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
     const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
     res.json(audit.list({ query: String(req.query.q || ''), result: String(req.query.result || 'all'), offset, limit }));
   });
 
-  router.get('/users', requireAdmin, (_req, res) => {
-    res.json({ users: auth.listUsers() });
-  });
-
-  router.post('/users', requireAdmin, handle(async (req, res) => {
-    const { username, password, role } = req.body || {};
-    res.locals.audit = { action: 'User created', detail: `${username} (${role})` };
-    res.status(201).json({ user: await auth.createUser({ username, password, role }) });
-  }));
-
   const targetName = (id) => auth.listUsers().find((u) => u.id === id)?.username || id;
 
-  router.put('/users/:id', requireAdmin, handle(async (req, res) => {
-    const { role, disabled } = req.body || {};
+  router.get('/users', requireMaster, (_req, res) => {
+    res.json({ users: auth.listUsers().map((user) => ({ ...user, whatsapp: user.role === 'operator' ? null : accounts?.describe(user.id) ?? null })) });
+  });
+
+  router.post('/users', requireMaster, handle(async (req, res) => {
+    const { username, password, role, adminId } = req.body || {};
+    res.locals.audit = { action: 'User created', detail: `${username} (${role}${adminId ? ` for ${targetName(adminId)}` : ''})` };
+    res.status(201).json({ user: await auth.createUser({ username, password, role, adminId }) });
+  }));
+
+  router.put('/users/:id', requireMaster, handle(async (req, res) => {
+    const { role, adminId, disabled } = req.body || {};
     const changes = [
       role !== undefined && `role: ${role}`,
+      adminId && `works for: ${targetName(adminId)}`,
       disabled !== undefined && (disabled ? 'disabled' : 'enabled'),
     ].filter(Boolean).join(', ');
     res.locals.audit = { action: 'User updated', detail: `${targetName(req.params.id)} (${changes})` };
-    res.json({ user: await auth.updateUser(req.params.id, { role, disabled }) });
+    const user = await auth.updateUser(req.params.id, { role, adminId, disabled });
+    if (user.disabled || user.role === 'operator') await accounts?.close(user.id);
+    else await accounts?.startLinked(user.id);
+    res.json({ user });
   }));
 
-  router.post('/users/:id/password', requireAdmin, handle(async (req, res) => {
+  router.post('/users/:id/password', requireMaster, handle(async (req, res) => {
     res.locals.audit = { action: 'User password reset', detail: targetName(req.params.id) };
     res.json({ user: await auth.setPassword(req.params.id, req.body?.password) });
   }));
 
-  router.post('/users/:id/reset-2fa', requireAdmin, handle(async (req, res) => {
+  router.post('/users/:id/reset-2fa', requireMaster, handle(async (req, res) => {
     res.locals.audit = { action: 'User 2FA reset', detail: targetName(req.params.id) };
     res.json({ user: await auth.resetTwoFactor(req.params.id) });
   }));
 
-  router.delete('/users/:id', requireAdmin, handle(async (req, res) => {
+  router.delete('/users/:id', requireMaster, handle(async (req, res) => {
     res.locals.audit = { action: 'User deleted', detail: targetName(req.params.id) };
-    res.json({ user: await auth.deleteUser(req.params.id) });
+    const user = await auth.deleteUser(req.params.id);
+    await accounts?.close(user.id, { erase: true });
+    res.json({ user });
   }));
 
   return router;

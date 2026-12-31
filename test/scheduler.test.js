@@ -224,3 +224,62 @@ test('MessageScheduler recurring schedules reschedule forward, triggerNow execut
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('MessageScheduler edits unfinished schedules and leaves finished ones alone', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-sched-edit-'));
+  let nowMs = new Date(2027, 0, 1, 10).getTime();
+  let fail = false;
+  const sent = [];
+  const scheduler = new MessageScheduler({
+    schedulesFile: path.join(tmpDir, 'schedules.json'),
+    queue: {
+      enqueueBatch: (items) => {
+        if (fail) throw new Error('broken');
+        sent.push(items[0].message);
+        return { batchId: 'b', count: items.length };
+      },
+    },
+    isReadyFn: () => true,
+    nowFn: () => nowMs,
+  });
+  const at = (month, day, hour = 10) => new Date(2027, month, day, hour).toISOString();
+  const create = (scheduledAt, repeat) => scheduler.create({
+    targetType: 'single', targets: [{ phone: '1', jid: '1' }], message: 'old', scheduledAt, repeat,
+  });
+  try {
+    const once = await create(at(0, 5), 'once');
+    await assert.rejects(scheduler.update(once.id, { message: '' }), /Enter a message/);
+    await assert.rejects(scheduler.update(once.id, { scheduledAt: at(0, 1, 9) }), /future/);
+    await assert.rejects(scheduler.update(once.id, { scheduledAt: 'nope' }), /valid date/);
+    await assert.rejects(scheduler.update(once.id, { repeat: 'hourly' }), /repeat/);
+    assert.equal(await scheduler.update('missing', { message: 'x' }), null);
+    await scheduler.update(once.id, { message: 'new', scheduledAt: at(0, 7) });
+
+    nowMs = new Date(2027, 0, 6).getTime();
+    await scheduler.tick();
+    assert.deepEqual(sent, [], 'the old time no longer counts');
+    fail = true;
+    nowMs = new Date(2027, 0, 8).getTime();
+    await scheduler.tick();
+    assert.equal((await scheduler.list())[0].status, 'failed');
+    await assert.rejects(scheduler.update(once.id, { message: 'x' }), /future/, 'a failed one needs a new time');
+    fail = false;
+    const retried = await scheduler.update(once.id, { scheduledAt: at(0, 9) });
+    assert.deepEqual([retried.status, retried.lastError], ['pending', null]);
+    nowMs = new Date(2027, 0, 10).getTime();
+    await scheduler.tick();
+    assert.deepEqual(sent, ['new']);
+    await assert.rejects(scheduler.update(once.id, { message: 'x' }), /already been sent/);
+    await assert.rejects(scheduler.triggerNow(once.id), /already been sent/);
+
+    // The 31st survives a text edit made while the next run is on 28 February.
+    const monthly = await create(at(0, 31), 'monthly');
+    nowMs = new Date(2027, 1, 1).getTime();
+    await scheduler.tick();
+    const edited = await scheduler.update(monthly.id, { message: 'rent' });
+    assert.deepEqual([edited.scheduledAt, edited.anchorDay], [at(1, 28), 31]);
+    assert.equal((await scheduler.update(monthly.id, { scheduledAt: at(1, 15) })).anchorDay, 15);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

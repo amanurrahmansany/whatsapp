@@ -574,6 +574,8 @@ test('HTTP API queues single & bulk messages, validates atomically, and checks n
     const logoutRes = await fetch(`${ctx.baseUrl}/api/logout`, { method: 'POST' });
     assert.equal(logoutRes.status, 200);
     assert.equal(ctx.gateway.logoutCalls, 1);
+    assert.deepEqual((await (await fetch(`${ctx.baseUrl}/api/jobs`)).json()).jobs, []);
+    assert.deepEqual((await (await fetch(`${ctx.baseUrl}/api/group-notes`)).json()).notes, []);
   } finally {
     await ctx.close();
   }
@@ -645,6 +647,8 @@ test('HTTP scheduler CRUD, validation, run-now, delete, and health feature flag'
     const runJson = await runRes.json();
     assert.equal(runJson.count, 1);
     assert.equal(runJson.schedule.status, 'completed');
+    const rerun = await fetch(`${ctx.baseUrl}/api/schedules/${createGroupJson.schedule.id}/run`, { method: 'POST' });
+    assert.equal(rerun.status, 409, 'a finished schedule is not sent twice');
 
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(ctx.gateway.sent.length, 1);

@@ -269,3 +269,140 @@ test('MessageQueue persists pending jobs + daily count, pauses on disconnect, an
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('clearQueued keeps the message being sent, and deleted ones stay gone after a restart', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-queue-clear-'));
+  const stateFile = path.join(dir, 'queue.json');
+  const sent = [];
+  let finishSend;
+  const queue = new MessageQueue({
+    sendFn: (job) => new Promise((resolve) => {
+      finishSend = () => {
+        sent.push(job.message);
+        resolve({ messageId: 'x' });
+      };
+    }),
+    minDelayMs: 0,
+    maxDelayMs: 0,
+    stateFile,
+  });
+  const mediaPayload = { kind: 'document', fileName: 'a.pdf', mimetype: 'application/pdf', buffer: Buffer.from('x') };
+  queue.enqueueBatch(['one', 'two', 'three'].map((message) => ({ phone: '1', jid: '1@s.whatsapp.net', message, mediaPayload })));
+  while (!finishSend) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  assert.equal(await queue.clearQueued(), 2);
+  assert.equal(await queue.clearQueued(), 0);
+  assert.equal((await fs.readdir(path.join(dir, 'queue-media'))).length, 1, 'the message being sent still needs its file');
+  const saved = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+  assert.deepEqual(saved.pendingJobs.map((job) => job.message), ['one']);
+  finishSend();
+  while (queue.getStats().pending > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  await queue.drain();
+  assert.deepEqual(sent, ['one']);
+  assert.deepEqual(await fs.readdir(path.join(dir, 'queue-media')), []);
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test('one queue can be paused, moved first and resumed while others send, and pauses survive a restart', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-queue-groups-'));
+  const stateFile = path.join(dir, 'queue.json');
+  const sent = [];
+  const makeQueue = () => new MessageQueue({
+    sendFn: async (job) => {
+      sent.push(job.message);
+      return { messageId: 'x' };
+    },
+    minDelayMs: 0,
+    maxDelayMs: 0,
+    reconnectWaitMs: 50,
+    stateFile,
+  });
+  const batch = (queue, text) => queue.enqueueBatch(
+    [1, 2].map((n) => ({ phone: '1', jid: '1@s.whatsapp.net', message: text + n })),
+    { sentBy: 'rahim', source: 'Broadcast' },
+  ).batchId;
+
+  const q1 = makeQueue();
+  q1.pause();
+  const [a, b, c] = ['a', 'b', 'c'].map((text) => batch(q1, text));
+  await q1.pauseGroup(b, { by: 'admin' });
+  await q1.moveGroupFirst(c);
+  q1.wake();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.deepEqual(sent, [], 'a reconnect does not lift a manual pause');
+  await q1.drain();
+
+  const q2 = makeQueue();
+  await q2.init();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.deepEqual(sent, [], 'a restart does not lift a manual pause');
+  assert.equal(q2.getStats().manualPaused, true);
+  assert.deepEqual(q2.listGroups().map((g) => [g.id, g.status, g.waiting]), [[c, 'waiting', 2], [a, 'waiting', 2], [b, 'paused', 2]]);
+
+  q2.resume();
+  await waitFor(() => sent.length === 4);
+  assert.deepEqual(sent, ['c1', 'c2', 'a1', 'a2']);
+  assert.deepEqual(q2.listGroups().map((g) => [g.id, g.pausedBy]), [[b, 'admin']]);
+  batch(q2, 'd');
+  await waitFor(() => sent.length === 6);
+  assert.deepEqual(sent.slice(4), ['d1', 'd2'], 'new messages pass a paused queue');
+
+  await q2.resumeGroup(b);
+  await waitFor(() => sent.length === 8);
+  assert.equal(q2.getStats().pending, 0);
+  assert.deepEqual(q2.listGroups(), []);
+  await q2.drain();
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test('waiting messages can be edited, for a whole queue or one by one, and the new text is what gets sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-queue-edit-'));
+  const stateFile = path.join(dir, 'queue.json');
+  const sent = [];
+  let release;
+  const makeQueue = () => new MessageQueue({
+    sendFn: async (job) => {
+      if (sent.length === 0) await new Promise((resolve) => { release = resolve; });
+      sent.push(`${job.jid}:${job.message}`);
+      return { messageId: 'x' };
+    },
+    minDelayMs: 0,
+    maxDelayMs: 0,
+    reconnectWaitMs: 50,
+    stateFile,
+  });
+  const text = (jid, message) => ({ phone: jid, jid, message });
+  const file = (jid, message, fileName) => ({
+    ...text(jid, message),
+    mediaPayload: { kind: 'document', fileName, mimetype: 'application/pdf', buffer: Buffer.from('x') },
+  });
+
+  const q1 = makeQueue();
+  const groupId = q1.enqueueBatch([text('1', 'old'), text('2', 'old'), text('3', 'old')]).batchId;
+  await waitFor(() => Boolean(release));
+  assert.equal(await q1.editQueued({ groupId, message: 'new' }), 2, 'the one being sent keeps its text');
+  assert.equal(q1.listGroups()[0].message, 'new');
+  const third = q1.listGroupJobs(groupId)[2].id;
+  assert.equal(await q1.editQueued({ groupId, jobId: third, message: 'special' }), 1);
+  assert.equal(q1.listGroups()[0].mixed, true);
+  await assert.rejects(q1.editQueued({ groupId, message: 'all' }), /differ/);
+  await assert.rejects(q1.editQueued({ groupId, jobId: third, message: '' }), /Enter a message/);
+
+  // Two files each: the caption stays on the first file, also after removing it and adding it again.
+  const files = q1.enqueueBatch(['4', '5'].flatMap((jid) => [file(jid, 'caption', 'a.pdf'), file(jid, '', 'b.pdf')])).batchId;
+  assert.equal(await q1.editQueued({ groupId: files, message: '' }), 2);
+  assert.equal(await q1.editQueued({ groupId: files, message: 'caption 2' }), 2);
+  assert.deepEqual(q1.listGroupJobs(files).map((job) => job.message), ['caption 2', '', 'caption 2', '']);
+
+  q1.pause();
+  release();
+  await waitFor(() => sent.length === 1);
+  await q1.drain();
+  const q2 = makeQueue();
+  await q2.init();
+  q2.resume();
+  await waitFor(() => sent.length === 7);
+  assert.deepEqual(sent, ['1:old', '2:new', '3:special', '4:caption 2', '4:', '5:caption 2', '5:']);
+  await q2.drain();
+  await fs.rm(dir, { recursive: true, force: true });
+});

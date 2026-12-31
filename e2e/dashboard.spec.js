@@ -85,7 +85,8 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     // 2. Switch to Broadcast Mode (reveals auto-strip, Live Broadcast Queue ring, Select All, Notes & Schedule)
     await page.locator('.nav-btn[data-tab="broadcast"]').click();
     await expect(page.locator('#sidebarAutoStrip')).toBeVisible();
-    await expect(page.locator('#queueProgressRing')).toBeVisible();
+    await expect(page.locator('#chatListTitle')).toHaveText('Select groups');
+    await expect(page.locator('#groupScheduleTimeInput')).toBeHidden();
     await page.getByRole('button', { name: 'Select All' }).click();
     await expect(page.locator('#selectedGroupCount')).toContainText('2 selected');
 
@@ -105,13 +106,62 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     await expect(page.locator('#groupSendResult')).toContainText('Queued');
 
     // Schedule for later & verify in Scheduler tab
+    await page.locator('#tab-broadcast').getByText('Schedule', { exact: true }).click();
+    await expect(page.locator('#groupScheduleTimeInput')).toBeVisible();
     await page.locator('#tab-broadcast').getByRole('button', { name: 'Schedule', exact: true }).click();
     await expect(page.locator('#groupSendResult')).toContainText('Scheduled for');
 
     await page.locator('.nav-btn[data-tab="scheduler"]').click();
     await expect(page.locator('#schedulesList')).toContainText('OneSky Zone A');
-    await page.locator('#schedulesList').getByRole('button', { name: 'Run Now' }).first().click();
+    await page.locator('#schedulesList').getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#scheduleEditText').fill('Edited schedule');
+    await page.locator('#scheduleEditTime').fill('2099-01-01T10:00');
+    await page.locator('#scheduleEditRepeat').selectOption('weekly');
+    await page.locator('#scheduleEditSave').click();
+    await expect(page.locator('#scheduleEditDialog')).toBeHidden();
+    await expect(page.locator('#schedulesList')).toContainText('Edited schedule');
+    await expect(page.locator('#schedulesList')).toContainText('Weekly');
+    await page.locator('#schedulesList').getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#scheduleEditRepeat').selectOption('once');
+    await page.locator('#scheduleEditSave').click();
+    await expect(page.locator('#schedulesList')).toContainText('Once');
+    await page.locator('#schedulesList').getByRole('button', { name: 'Run now' }).first().click();
     await expect(page.locator('#schedulesList')).toContainText('completed');
+    await expect(page.locator('#schedulesList').getByRole('button')).toHaveCount(0);
+
+    // Broadcast is for groups only. Chats and New message have their own schedule bar.
+    await expect(page.locator('#tab-scheduler header').getByRole('button')).toHaveText(['Refresh']);
+    await page.locator('.nav-btn[data-tab="broadcast"]').click();
+    await expect(page.locator('#tab-broadcast')).not.toContainText('One chat');
+    await page.locator('.nav-btn[data-tab="chats"]').click();
+    for (const [jid, text] of [['120363012345678901@g.us', 'Group reminder'], ['8801711000009@s.whatsapp.net', 'Personal reminder']]) {
+      /* global openChatForPerson, openLiveChat */
+      await page.evaluate((id) => (id.endsWith('@g.us') ? openLiveChat(id) : openChatForPerson({ jid: id, name: 'Karim' })), jid);
+      await expect(page.locator('#chatScheduleFields')).toBeHidden();
+      await page.locator('#chatScheduleBtn').click();
+      await page.locator('#chatMessageInput').fill(text);
+      await page.locator('#chatScheduleTime').fill('2020-01-01T10:00');
+      await page.locator('#chatSendBtn').click();
+      await expect(page.locator('#chatSendStatus')).toHaveText('Choose a time in the future.');
+      await page.locator('#chatScheduleTime').fill('2099-01-01T10:00');
+      if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/chat-schedule.png` });
+      await page.locator('#chatSendBtn').click();
+      await expect(page.locator('#chatSendStatus')).toContainText('Scheduled for');
+      await expect(page.locator('#chatMessageInput')).toHaveValue('');
+      await expect(page.locator('#chatScheduleFields')).toBeHidden();
+    }
+    await page.locator('#newMessageBtn').click();
+    await page.locator('#phoneInput').fill('01712345678');
+    await page.locator('#singleScheduleBtn').click();
+    await page.locator('#msgInput').fill('First bill');
+    await page.locator('#singleScheduleRepeat').selectOption('monthly');
+    if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/new-schedule.png` });
+    await page.locator('#directSendBtn').click();
+    await expect(page.locator('#sendResult')).toContainText('Scheduled for');
+    await page.locator('.nav-btn[data-tab="scheduler"]').click();
+    for (const text of ['Group reminder', 'Personal reminder', 'Karim', '8801712345678', 'Monthly']) {
+      await expect(page.locator('#schedulesList')).toContainText(text);
+    }
 
     // 3. Safe Member Add tab (estimation + batch execution + 403 numbers)
     await page.locator('.nav-btn[data-tab="member-add"]').click();
@@ -123,8 +173,12 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     await expect(page.locator('#addMembersResult')).toContainText('Copy 403 Numbers');
 
     // 4. WhatsApp-Native Direct Single Send & Delivery Activity Drawer
-    await page.locator('.nav-btn[data-tab="inbox"]').click();
+    await page.locator('.nav-btn[data-tab="chats"]').click();
+    await page.locator('#newMessageBtn').click();
     await expect(page.locator('#sidebarAutoStrip')).toBeHidden();
+    await expect(page.locator('.nav-btn[data-tab="chats"]')).toHaveClass(/active/);
+    await expect(page.locator('#groupList')).toBeVisible();
+    await page.locator('#directDrawerToggleBtn').click();
     await expect(page.locator('#directActivityDrawer')).toBeVisible();
     await expect(page.locator('#inboxList')).toContainText('Rahim E2E');
     await page.locator('#inboxList').getByRole('button', { name: 'Reply' }).first().click();
@@ -137,7 +191,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     // Assert zero overlap between verified pill and right header action buttons
     const headerOverlap = await page.evaluate(() => {
       const pill = document.getElementById('singleCheckResult')?.getBoundingClientRect();
-      const schedBtn = document.getElementById('directScheduleHeaderBtn')?.getBoundingClientRect();
+      const schedBtn = document.getElementById('directDrawerToggleBtn')?.getBoundingClientRect();
       if (!pill || !schedBtn) return 0;
       return Math.round(pill.right - schedBtn.left);
     });
@@ -157,17 +211,52 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     await expect(page.locator('#directMessagesList')).toContainText('Direct invoice ready');
     await expect(page.locator('#recentJobsList')).toContainText('sent');
 
-    // Schedule strip repeat pills + Schedule Single + Drawer segmented tab switch
-    await page.locator('#singleRepeatPills').getByRole('button', { name: 'Daily' }).click();
-    await page.locator('#msgInput').fill('Daily reminder');
-    await page.locator('#directScheduleStrip').getByRole('button', { name: 'Schedule' }).click();
-    await expect(page.locator('#sendResult')).toContainText('Scheduled for');
-
     await page.locator('#drawerTabIncoming').click();
     await expect(page.locator('#drawerDeliveryPane')).toBeHidden();
     await expect(page.locator('#drawerIncomingPane')).toHaveClass(/expanded/);
     await page.locator('#drawerTabDelivery').click();
     await expect(page.locator('#drawerDeliveryPane')).toBeVisible();
+
+    // Queue page: each queue has its own controls
+    srv.queue.pause();
+    for (const name of ['First', 'Second', 'Third']) {
+      srv.queue.enqueueBatch(
+        [1, 2].map((n) => ({ phone: '880171100000' + n, jid: '880171100000' + n + '@s.whatsapp.net', message: name + ' notice' })),
+        { sentBy: 'admin', source: 'Broadcast' },
+      );
+    }
+    await page.locator('.nav-btn[data-tab="queue"]').click();
+    const queueCards = page.locator('#queueList .queue-card');
+    await expect(queueCards).toHaveCount(3);
+    await expect(page.locator('#qTileQueued')).toHaveText('6');
+    await queueCards.filter({ hasText: 'Third' }).getByRole('button', { name: 'Send first' }).click();
+    await expect(queueCards.first()).toContainText('Third notice');
+    await queueCards.filter({ hasText: 'Second' }).getByRole('button', { name: 'Pause' }).click();
+    await expect(queueCards.filter({ hasText: 'Second' })).toContainText('Paused');
+    await queueCards.filter({ hasText: 'Second' }).getByRole('button', { name: 'View messages' }).click();
+    await expect(page.locator('.queue-detail tbody tr')).toHaveCount(2);
+    await page.locator('.queue-detail').getByRole('button', { name: 'Delete' }).first().click();
+    await expect(page.locator('.queue-detail tbody tr')).toHaveCount(1);
+    page.once('dialog', (dialog) => dialog.accept());
+    await queueCards.filter({ hasText: 'First notice' }).locator('.queue-head').getByRole('button', { name: 'Delete' }).click();
+    await expect(queueCards).toHaveCount(2);
+    await queueCards.filter({ hasText: 'Third' }).getByRole('button', { name: 'Edit' }).click();
+    await expect(page.locator('#queueEditText')).toHaveValue('Third notice');
+    await page.locator('#queueEditText').fill('Edited notice');
+    await page.locator('#queueEditSave').click();
+    await expect(page.locator('#queueEditDialog')).toBeHidden();
+    await expect(queueCards.first()).toContainText('Edited notice');
+    await page.locator('.queue-detail').getByRole('button', { name: 'Edit' }).click();
+    await expect(page.locator('#queueEditText')).toHaveValue('Second notice');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Resume all' }).click();
+    await expect(queueCards).toHaveCount(1);
+    await expect(queueCards).toContainText('Second notice');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Delete all' }).click();
+    await expect(page.locator('#queueList')).toHaveText('No messages waiting.');
+    await expect(page.locator('#queueClearBtn')).toBeDisabled();
+    expect(srv.gateway.sent.filter((m) => /notice$/.test(m.content.text)).map((m) => m.content.text)).toEqual(['Edited notice', 'Edited notice']);
 
     // 5. Connection page holds the sending limits; there is no Settings page
     await expect(page.locator('.nav-btn[data-tab="settings"]')).toHaveCount(0);
@@ -188,6 +277,25 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     await page.locator('.nav-btn[data-tab="chats"]').click();
     const overflowPx = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflowPx).toBeLessThanOrEqual(4);
+
+    // 7. Unlinking leaves nothing in Chats or Broadcast
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.nav-btn[data-tab="broadcast"]').click();
+    await page.locator('#groupMsgInput').fill('Draft');
+    await page.locator('.nav-btn[data-tab="connection"]').click();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: /Unlink/ }).click();
+    await expect(page.locator('#connBadge')).toHaveText('QR');
+    await page.locator('.nav-btn[data-tab="broadcast"]').click();
+    await expect(page.locator('#groupMsgInput')).toHaveValue('');
+    await expect(page.locator('#broadcastTargetChip')).toHaveText('0 selected');
+    await expect(page.locator('#groupList')).not.toContainText('OneSky');
+    await expect(page.locator('#tab-broadcast, #sidebarAutoStrip')).not.toContainText(['Zone E2E', 'Zone E2E']);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.nav-btn[data-tab="chats"]').click();
+    await expect(page.locator('#connBadge')).toHaveText('QR');
+    await expect(page.locator('#groupList')).not.toContainText('OneSky');
+    await expect(page.locator('#groupList')).not.toContainText('8801');
 
     expect(runtimeErrors).toEqual([]);
   });
@@ -237,11 +345,10 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await expect(page.locator('#groupMediaPreview')).toContainText('2 files');
       await expect(page.locator('#groupMediaPreview')).toContainText('notice.pdf');
       await expect(page.locator('#groupMediaPreview')).toContainText('banner.png');
+      expect(runtimeErrors).toEqual([]);
     } finally {
       await qrSrv.close();
     }
-
-    expect(runtimeErrors).toEqual([]);
   });
 
   test('displays WhatsApp Custom Lists (corporate), filter dropdown, and keyword auto-notes cleanly', async ({ page }) => {
@@ -304,11 +411,10 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       // Sync WA Lists button works cleanly
       await page.locator('#syncWaListsBtn').click();
       await expect(page.locator('#groupCopyMsg')).toContainText('1 lists synced');
+      expect(runtimeErrors).toEqual([]);
     } finally {
       await corpSrv.close();
     }
-
-    expect(runtimeErrors).toEqual([]);
   });
 
   test('first setup, authenticator sign-in, user management, audit log and sign out', async ({ page }) => {
@@ -316,7 +422,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
     try {
       await page.goto(fresh.baseUrl);
       await expect(page).toHaveURL(/\/login$/);
-      await expect(page.locator('#passwordTitle')).toHaveText('Create admin account');
+      await expect(page.locator('#passwordTitle')).toHaveText('Create master account');
       await page.locator('#username').fill('boss');
       await page.locator('#password').fill('a-long-password');
       await page.locator('#confirmPassword').fill('a-long-password');
@@ -338,6 +444,8 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.locator('.nav-btn[data-tab="users"]').click();
       await page.locator('#newUserName').fill('rahim');
       await page.locator('#newUserPassword').fill('operator-password');
+      await page.locator('#newUserRole').selectOption('operator');
+      await expect(page.locator('#newUserAdmin')).toBeVisible();
       await page.getByRole('button', { name: 'Add user' }).click();
       await expect(page.locator('#userRows')).toContainText('rahim');
       await expect(page.locator('#usersMsg')).toHaveText('User rahim created.');
@@ -356,7 +464,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.locator('#recoveryToggle').click();
       await page.locator('#code').fill(codes[0]);
       await page.getByRole('button', { name: 'Verify' }).click();
-      await expect(page.locator('#accountRole')).toHaveText('Admin');
+      await expect(page.locator('#accountRole')).toHaveText('Master');
 
       // An operator can change their own password but sees no user management.
       await page.locator('#signOutBtn').click();
@@ -372,7 +480,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.locator('.nav-btn[data-tab="users"]').click();
       await expect(page.locator('#userRows')).toBeHidden();
       await expect(page.locator('#newUserName')).toBeHidden();
-      for (const tab of ['dashboard', 'sentlog', 'connection', 'audit']) {
+      for (const tab of ['dashboard', 'sentlog', 'connection', 'master', 'audit']) {
         await expect(page.locator(`.nav-btn[data-tab="${tab}"]`)).toBeHidden();
       }
       await page.locator('#currentPasswordInput').fill('operator-password');
@@ -381,12 +489,18 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.getByRole('button', { name: 'Change password' }).click();
       await expect(page.locator('#passwordMsg')).toHaveText('Password changed.');
 
-      // What the operator sends shows up under their name for the admin.
-      await page.locator('.nav-btn[data-tab="inbox"]').click();
+      // A broadcast by the operator shows up under their name in the reports of the master. A chat message does not.
+      await page.locator('.nav-btn[data-tab="chats"]').click();
+      await page.locator('#newMessageBtn').click();
       await page.locator('#phoneInput').fill('01711000001');
-      await page.locator('#msgInput').fill('Your bill is ready');
+      await page.locator('#msgInput').fill('Private');
       await page.locator('#tab-inbox form button[type="submit"]').click();
       await expect(page.locator('#recentJobsList')).toContainText('8801711000001');
+      await page.locator('.nav-btn[data-tab="broadcast"]').click();
+      await page.locator('#groupList .wa-chat-row', { hasText: 'OneSky Zone A' }).click();
+      await page.locator('#groupMsgInput').fill('Your bill is ready');
+      await page.locator('#groupSubmitBtn').click();
+      await expect(page.locator('#groupSendResult')).toContainText('Queued');
       await page.locator('#signOutBtn').click();
       await page.locator('#username').fill('boss');
       await page.locator('#password').fill('a-long-password');
@@ -395,7 +509,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.locator('#code').fill(codes[1]);
       await page.getByRole('button', { name: 'Verify' }).click();
       const operatorRow = page.locator('#dashUserRows tr', { hasText: 'rahim' });
-      await expect(operatorRow).toContainText('Direct 1');
+      await expect(operatorRow).toContainText('Broadcast 1');
       await operatorRow.getByRole('button', { name: 'View messages' }).click();
       await expect(page.locator('#sentRows tr')).toHaveCount(1);
       await expect(page.locator('#sentRows')).toContainText('Your bill is ready');
