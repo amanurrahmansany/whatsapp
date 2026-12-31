@@ -1,0 +1,4 @@
+customer_id,name,phone,package,amount,due_date,status
+OS-1001,Rahim Uddin,01711000001,OneSky 20 Mbps,800,2026-12-05,unpaid
+OS-1002,Karim Hasan,01811000002,OneSky 30 Mbps,1000,2026-12-05,paid
+OS-1003,Nusrat Jahan,+8801911000003,OneSky 50 Mbps,1500,2026-12-05,unpaid
