@@ -802,7 +802,7 @@ test('HTTP API exposes version metadata and GitHub auto-update endpoints securel
     });
     assert.equal(verRes.status, 200);
     const verJson = await verRes.json();
-    assert.equal(verJson.name, 'rabopnik-whatsapp-gateway');
+    assert.equal(verJson.name, 'whatsapp-gateway');
     assert.equal(verJson.githubRepo, 'rabopnik/whatsapp-gateway');
     assert.equal(verJson.updateConfigured, true);
     assert.equal(verJson.autoUpdate, true);

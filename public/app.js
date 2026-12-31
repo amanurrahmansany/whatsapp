@@ -2,6 +2,8 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_MEDIA_FILES = 20;
 const MAX_TOTAL_MEDIA_BYTES = 80 * 1024 * 1024;
 const TAB_TITLES = {
+  dashboard: 'Dashboard',
+  sentlog: 'Sent log',
   chats: 'Chats',
   broadcast: 'Broadcast',
   'member-add': 'Add members',
@@ -12,11 +14,13 @@ const TAB_TITLES = {
   connection: 'Connection',
 };
 
+const ADMIN_TABS = new Set(['dashboard', 'sentlog', 'connection', 'audit']);
 const CHAT_LIST_TABS = new Set(['chats', 'broadcast', 'member-add']);
 
 let currentUser = null;
 let leavingPage = false;
 let restoredAdminTab = '';
+let hasSavedTab = false;
 let activeTab = 'chats';
 let allChats = [];
 let allContacts = [];
@@ -129,6 +133,7 @@ function restoreUiAndCacheSynchronously() {
       }
       if (ui?.activeTab && TAB_TITLES[ui.activeTab]) {
         activeTab = ui.activeTab;
+        hasSavedTab = true;
       }
     }
   } catch {
@@ -246,7 +251,7 @@ function toggleSelectMode(enabled) {
 }
 
 function switchTab(tabId) {
-  if (!TAB_TITLES[tabId]) return;
+  if (!TAB_TITLES[tabId] || (ADMIN_TABS.has(tabId) && currentUser?.role !== 'admin')) return;
   activeTab = tabId;
   document.getElementById('waShell').classList.toggle('no-chat-list', !CHAT_LIST_TABS.has(tabId));
   document.querySelectorAll('.tab-section').forEach((el) => {
@@ -279,6 +284,8 @@ function switchTab(tabId) {
   if (tabId === 'inbox') {
     renderDirectChatCanvas();
   }
+  if (tabId === 'dashboard') void loadDashboard();
+  if (tabId === 'sentlog') void loadSentLog(0);
   if (tabId === 'audit') void loadAuditLog(0);
   if (tabId === 'users' && currentUser?.role === 'admin') void loadUsers();
   if (tabId === 'connection') {
@@ -4825,7 +4832,8 @@ function renderSchedulesList(schedules) {
     timeLine.className = 'feed-body mono';
     const whenStr = new Date(s.scheduledAt).toLocaleString();
     const repStr = repeatLabels[s.repeat] || s.repeat || 'once';
-    timeLine.textContent = whenStr + ' • ' + repStr + (s.runCount ? (' • Sent ' + s.runCount + ' times') : '');
+    timeLine.textContent = whenStr + ' • ' + repStr + (s.runCount ? (' • Sent ' + s.runCount + ' times') : '')
+      + (s.createdBy && currentUser?.role === 'admin' ? (' • By ' + s.createdBy) : '');
 
     const body = document.createElement('div');
     body.className = 'feed-body';
@@ -5278,6 +5286,197 @@ async function loadVersionInfo() {
   }
 }
 
+// ===== DASHBOARD AND SENT LOG (ADMIN) =====
+const SENT_PAGE_SIZE = 50;
+const DASHBOARD_REFRESH_MS = 15_000;
+let sentOffset = 0;
+let sentSearchTimer = null;
+
+/** Smallest 2, 4 or 10 times a power of ten that fits, so the middle grid line is a whole number. */
+function chartCeiling(max) {
+  for (let unit = 1; ; unit *= 10) {
+    for (const step of [2, 4, 10]) {
+      if (max <= step * unit) return step * unit;
+    }
+  }
+}
+
+function renderSentChart(buckets, hourly) {
+  const chart = document.getElementById('dashChart');
+  const top = chartCeiling(Math.max(...buckets.map((b) => b.sent)));
+  chart.innerHTML = '';
+  for (const share of [1, 0.5, 0]) {
+    const line = document.createElement('div');
+    line.className = 'bar-grid';
+    line.style.bottom = (share * 100) + '%';
+    line.dataset.label = (top * share).toLocaleString();
+    chart.appendChild(line);
+  }
+  const labelEvery = Math.ceil(buckets.length / 8);
+  buckets.forEach((bucket, i) => {
+    const at = new Date(bucket.at);
+    const label = hourly
+      ? at.toLocaleTimeString([], { hour: 'numeric' })
+      : at.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    const col = document.createElement('div');
+    col.className = 'bar-col';
+    col.tabIndex = 0;
+    col.setAttribute('role', 'img');
+    const summary = label + ': ' + bucket.sent.toLocaleString() + ' sent, ' + bucket.failed.toLocaleString() + ' failed';
+    col.setAttribute('aria-label', summary);
+    if (i > buckets.length / 2) col.classList.add('tip-left');
+    const bar = document.createElement('div');
+    bar.className = 'bar-fill';
+    bar.style.height = (bucket.sent / top * 100) + '%';
+    const tip = document.createElement('span');
+    tip.className = 'bar-tip';
+    tip.textContent = summary;
+    col.append(bar, tip);
+    if (i % labelEvery === 0) {
+      const axis = document.createElement('span');
+      axis.className = 'bar-label';
+      axis.textContent = label;
+      col.appendChild(axis);
+    }
+    chart.appendChild(col);
+  });
+}
+
+async function loadDashboard() {
+  const msg = document.getElementById('dashMsg');
+  const days = document.getElementById('dashRange').value;
+  let data;
+  try {
+    data = await apiJson('/api/overview?days=' + days);
+  } catch (err) {
+    msg.textContent = err.message;
+    return;
+  }
+  if (days !== document.getElementById('dashRange').value) return;
+  msg.textContent = '';
+  const setStat = (id, value) => {
+    document.getElementById(id).textContent = value.toLocaleString();
+  };
+  setStat('statSent', data.totals.sent);
+  setStat('statFailed', data.totals.failed);
+  setStat('statRecipients', data.totals.recipients);
+  setStat('statPending', data.queue.pending);
+  document.getElementById('statDaily').textContent = data.queue.dailySent.toLocaleString()
+    + ' / ' + (data.queue.dailyLimit > 0 ? data.queue.dailyLimit.toLocaleString() : 'no limit');
+  document.getElementById('dashChartTitle').textContent = data.days === 1 ? 'Messages sent per hour' : 'Messages sent per day';
+  renderSentChart(data.buckets, data.days === 1);
+
+  const tbody = document.getElementById('dashUserRows');
+  tbody.innerHTML = '';
+  for (const row of data.users) {
+    const tr = document.createElement('tr');
+    addCell(tr, row.user, 'strong');
+    addCell(tr, row.sent.toLocaleString(), 'num');
+    addCell(tr, row.failed.toLocaleString(), 'num');
+    addCell(tr, Object.entries(row.bySource).map(([source, n]) => source + ' ' + n.toLocaleString()).join(', '), 'muted');
+    addCell(tr, row.lastAt ? new Date(row.lastAt).toLocaleString() : '-', 'nowrap');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary small';
+    btn.textContent = 'View messages';
+    btn.addEventListener('click', () => openSentLogFor(row.user, days));
+    addCell(tr, '', 'table-actions').appendChild(btn);
+    tbody.appendChild(tr);
+  }
+}
+
+function setSentUsers(users, selected) {
+  const select = document.getElementById('sentUser');
+  select.innerHTML = '';
+  select.add(new Option('All users', ''));
+  for (const user of users) select.add(new Option(user, user));
+  select.value = selected;
+}
+
+function openSentLogFor(user, days) {
+  setSentUsers([user], user);
+  document.getElementById('sentSearch').value = '';
+  document.getElementById('sentSource').value = '';
+  document.getElementById('sentResult').value = 'all';
+  document.getElementById('sentDays').value = days;
+  switchTab('sentlog');
+}
+
+async function loadSentLog(offset = sentOffset) {
+  const tbody = document.getElementById('sentRows');
+  const user = document.getElementById('sentUser').value;
+  const params = new URLSearchParams({
+    q: document.getElementById('sentSearch').value.trim(),
+    user,
+    source: document.getElementById('sentSource').value,
+    result: document.getElementById('sentResult').value,
+    days: document.getElementById('sentDays').value,
+    offset: String(offset),
+    limit: String(SENT_PAGE_SIZE),
+  });
+  let data;
+  try {
+    data = await apiJson('/api/sent-messages?' + params);
+  } catch (err) {
+    tbody.innerHTML = '';
+    addEmptyRow(tbody, err.message);
+    return;
+  }
+  // A filter changed while this was loading: the newer request fills the table.
+  if (user !== document.getElementById('sentUser').value) return;
+  sentOffset = offset;
+  setSentUsers(data.users, user);
+  tbody.innerHTML = '';
+  for (const entry of data.entries) {
+    const row = document.createElement('tr');
+    addCell(row, new Date(entry.at).toLocaleString(), 'nowrap');
+    addCell(row, entry.user, 'strong');
+    const to = addCell(row, entry.name || entry.to, 'break');
+    if (entry.name && entry.name !== entry.to) {
+      const number = document.createElement('div');
+      number.className = 'mono muted';
+      number.textContent = entry.to;
+      to.appendChild(number);
+    }
+    const message = addCell(row, '', 'sent-text');
+    const text = document.createElement('div');
+    text.className = 'clamp';
+    const file = entry.media ? '[' + (entry.media.fileName || entry.media.kind) + '] ' : '';
+    text.textContent = file + entry.text;
+    text.title = 'Click to show or hide the full text';
+    text.addEventListener('click', () => text.classList.toggle('clamp'));
+    message.appendChild(text);
+    addCell(row, entry.source);
+    const result = addCell(row, '');
+    addStatusPill(result, entry.ok ? 'Sent' : 'Failed', entry.ok ? 'status-sent' : 'status-failed');
+    if (entry.error) {
+      const error = document.createElement('div');
+      error.className = 'muted';
+      error.textContent = entry.error;
+      result.appendChild(error);
+    }
+    tbody.appendChild(row);
+  }
+  if (data.entries.length === 0) addEmptyRow(tbody, 'No messages.');
+  const last = offset + data.entries.length;
+  document.getElementById('sentRange').textContent = data.total > 0 ? ((offset + 1) + '–' + last + ' of ' + data.total) : '';
+  document.getElementById('sentPrev').disabled = offset === 0;
+  document.getElementById('sentNext').disabled = last >= data.total;
+}
+
+function onSentSearch() {
+  clearTimeout(sentSearchTimer);
+  sentSearchTimer = setTimeout(() => void loadSentLog(0), 250);
+}
+
+function moveSentPage(direction) {
+  void loadSentLog(Math.max(0, sentOffset + direction * SENT_PAGE_SIZE));
+}
+
+setInterval(() => {
+  if (activeTab === 'dashboard' && !document.hidden) void loadDashboard();
+}, DASHBOARD_REFRESH_MS);
+
 // ===== ACCOUNT, USERS AND AUDIT LOG =====
 const AUDIT_PAGE_SIZE = 50;
 let auditOffset = 0;
@@ -5305,7 +5504,8 @@ async function loadCurrentUser() {
   document.getElementById('accountRole').textContent = isAdmin ? 'Admin' : 'Operator';
   document.getElementById('accountBox').classList.remove('hidden');
   document.querySelectorAll('.admin-only').forEach((el) => el.classList.toggle('hidden', !isAdmin));
-  if (restoredAdminTab === 'users' || (isAdmin && restoredAdminTab)) switchTab(restoredAdminTab);
+  if (restoredAdminTab) switchTab(restoredAdminTab);
+  else if (isAdmin && !hasSavedTab && activeTab === 'chats' && !activeChatJid) switchTab('dashboard');
   restoredAdminTab = '';
 }
 
@@ -5615,7 +5815,7 @@ window.addEventListener('pagehide', () => {
 restoreUiAndCacheSynchronously();
 void loadCurrentUser();
 initScheduleDefaults();
-if (activeTab !== 'chats' && activeTab !== 'audit' && activeTab !== 'users') {
+if (activeTab !== 'chats' && activeTab !== 'users' && !ADMIN_TABS.has(activeTab)) {
   switchTab(activeTab);
 } else {
   // These tabs open once the signed-in role is known.

@@ -133,7 +133,7 @@ test('MemberAddQueue executes one-by-one, applies cooldown, stops on 401 per gro
 test('WhatsAppGateway.addSingleGroupMember skips non-WA, already-in-group, and sends 403 add_request GroupInvite card', async () => {
   const sentMessages = [];
   const updateCalls = [];
-  const gw = new WhatsAppGateway({ authDir: os.tmpdir(), printTerminalQr: false });
+  const gw = new WhatsAppGateway({ authDir: os.tmpdir() });
   gw.status = 'connected';
   gw.sock = {
     user: { id: '8801900000000:1@s.whatsapp.net', lid: '99999@lid' },

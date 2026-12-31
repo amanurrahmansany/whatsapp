@@ -5,6 +5,7 @@ import { listenWithPortFallback, openInBrowser, resolveDashboardUrl } from './br
 import { loadConfig } from './config.js';
 import { toBaileysMessageContent } from './media.js';
 import { MemberAddQueue } from './member-add-queue.js';
+import { MessageLog } from './message-log.js';
 import { GroupNotesStore } from './notes.js';
 import { MessageQueue } from './queue.js';
 import { MessageScheduler } from './scheduler.js';
@@ -42,7 +43,11 @@ async function main() {
     gateway.listsStore.load(),
   ]);
 
+  const messageLog = new MessageLog({ file: config.messageLogFile });
+  await messageLog.load();
+
   const queue = new MessageQueue({
+    onFinished: (job) => messageLog.recordJob(job, gateway.getChatName(job.jid)),
     sendFn: (job) => {
       if (job._mediaPayload) {
         return gateway.sendContent(job.jid, toBaileysMessageContent(job._mediaPayload, job.message));
@@ -95,7 +100,7 @@ async function main() {
   });
   const audit = new AuditLog({ file: config.auditLogFile });
   await Promise.all([auth.load(), audit.load()]);
-  const app = createApp({ auth, audit, gateway, queue, config, notesStore, scheduler, memberAddQueue, autoUpdater });
+  const app = createApp({ auth, audit, messageLog, gateway, queue, config, notesStore, scheduler, memberAddQueue, autoUpdater });
 
   const { server, port: boundPort } = await listenWithPortFallback(app, {
     port: config.port,
@@ -105,8 +110,7 @@ async function main() {
   if (boundPort !== config.port) {
     console.warn(`[Gateway] Port ${config.port} is busy, automatically switched to ${dashboardUrl}`);
   }
-  console.log(`[Gateway] HTTP REST API listening at ${dashboardUrl}`);
-  console.log(`[Gateway] Open ${dashboardUrl} in your browser to scan QR & monitor status.`);
+  console.log(`[Gateway] Running at ${dashboardUrl}`);
   if (shouldOpenBrowser) {
     openInBrowser(dashboardUrl);
   }
@@ -118,7 +122,7 @@ async function main() {
     await memberAddQueue.stop();
     await queue.drain();
     await gateway.stop();
-    await audit.flush();
+    await Promise.all([audit.flush(), messageLog.flush()]);
     app.closeStreams?.();
     server.closeAllConnections?.();
     server.close(() => {

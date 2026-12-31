@@ -333,6 +333,7 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       expect(codes).toHaveLength(8);
       await page.locator('#finish').click();
       await expect(page.locator('#accountName')).toHaveText('boss');
+      await expect(page.locator('#tab-dashboard')).toBeVisible();
 
       await page.locator('.nav-btn[data-tab="users"]').click();
       await page.locator('#newUserName').fill('rahim');
@@ -371,12 +372,34 @@ test.describe('WA Studio Chrome E2E & Auto Bug Check', () => {
       await page.locator('.nav-btn[data-tab="users"]').click();
       await expect(page.locator('#userRows')).toBeHidden();
       await expect(page.locator('#newUserName')).toBeHidden();
-      await expect(page.locator('.nav-btn[data-tab="audit"]')).toBeHidden();
+      for (const tab of ['dashboard', 'sentlog', 'connection', 'audit']) {
+        await expect(page.locator(`.nav-btn[data-tab="${tab}"]`)).toBeHidden();
+      }
       await page.locator('#currentPasswordInput').fill('operator-password');
       await page.locator('#newPasswordInput').fill('operator-password-2');
       await page.locator('#confirmPasswordInput').fill('operator-password-2');
       await page.getByRole('button', { name: 'Change password' }).click();
       await expect(page.locator('#passwordMsg')).toHaveText('Password changed.');
+
+      // What the operator sends shows up under their name for the admin.
+      await page.locator('.nav-btn[data-tab="inbox"]').click();
+      await page.locator('#phoneInput').fill('01711000001');
+      await page.locator('#msgInput').fill('Your bill is ready');
+      await page.locator('#tab-inbox form button[type="submit"]').click();
+      await expect(page.locator('#recentJobsList')).toContainText('8801711000001');
+      await page.locator('#signOutBtn').click();
+      await page.locator('#username').fill('boss');
+      await page.locator('#password').fill('a-long-password');
+      await page.locator('#passwordSubmit').click();
+      await page.locator('#recoveryToggle').click();
+      await page.locator('#code').fill(codes[1]);
+      await page.getByRole('button', { name: 'Verify' }).click();
+      const operatorRow = page.locator('#dashUserRows tr', { hasText: 'rahim' });
+      await expect(operatorRow).toContainText('Direct 1');
+      await operatorRow.getByRole('button', { name: 'View messages' }).click();
+      await expect(page.locator('#sentRows tr')).toHaveCount(1);
+      await expect(page.locator('#sentRows')).toContainText('Your bill is ready');
+      await expect(page.locator('#sentRows')).toContainText('rahim');
     } finally {
       await fresh.close();
     }

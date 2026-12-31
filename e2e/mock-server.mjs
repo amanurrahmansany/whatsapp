@@ -8,6 +8,7 @@ import { ChatStore, extractOutgoingPreview } from '../src/chat-store.js';
 import { loadConfig } from '../src/config.js';
 import { toBaileysMessageContent } from '../src/media.js';
 import { MemberAddQueue } from '../src/member-add-queue.js';
+import { MessageLog } from '../src/message-log.js';
 import { GroupNotesStore } from '../src/notes.js';
 import { MessageQueue } from '../src/queue.js';
 import { MessageScheduler } from '../src/scheduler.js';
@@ -238,6 +239,8 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     async getMyProfilePicture() {
       return { buffer: samplePng, contentType: 'image/png' };
     },
+    getChatName: (jid) => baseGroups.find((g) => g.id === jid)?.subject || '',
+    getChatMessage: (jid, id) => chatStore.getMessageById(jid, id),
     getChatSummary: () => chatStore.getSummary(),
     getChatMessages: (jid, opts) => chatStore.getMessages(jid, opts),
     markChatRead: (jid) => chatStore.markRead(jid),
@@ -359,7 +362,9 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     },
   };
 
+  const messageLog = new MessageLog({ file: path.join(tmpDir, 'sent-messages.jsonl') });
   const queue = new MessageQueue({
+    onFinished: (job) => messageLog.recordJob(job, gateway.getChatName(job.jid)),
     sendFn: (job) => (job._mediaPayload
       ? gateway.sendContent(job.jid, toBaileysMessageContent(job._mediaPayload, job.message))
       : gateway.sendText(job.jid, job.message)),
@@ -413,7 +418,7 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
     sessionToken = (await auth.verify({ ticket, code: totpCode(secret), ip: '127.0.0.1' })).token;
   }
 
-  const app = createApp({ auth, audit, gateway, queue, config, notesStore, scheduler, memberAddQueue });
+  const app = createApp({ auth, audit, messageLog, gateway, queue, config, notesStore, scheduler, memberAddQueue });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -422,10 +427,13 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
   return {
     baseUrl,
     gateway,
-    /** Open the dashboard already signed in. */
+    messageLog,
+    /** Open the dashboard already signed in, on the Chats page. */
     async open(page) {
       await page.context().addCookies([{ name: 'rabopnik_session', value: sessionToken, url: baseUrl }]);
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.locator('#tab-dashboard').waitFor();
+      await page.locator('.nav-btn[data-tab="chats"]').click();
     },
     async close() {
       scheduler.stop();
@@ -434,7 +442,7 @@ export async function startE2EServer({ connected = true, includeCorporateList = 
       app.closeStreams?.();
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
-      await audit.flush();
+      await Promise.all([audit.flush(), messageLog.flush()]);
       await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };

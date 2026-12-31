@@ -4040,6 +4040,171 @@ input[type='file']::file-selector-button {
   }
 }
 
+/* ===== DASHBOARD ===== */
+.header-select {
+  width: auto;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--wa-border);
+  border-radius: 12px;
+  background: var(--wa-white);
+}
+
+.stat-label {
+  color: var(--wa-text-muted);
+  font-size: 12.5px;
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.bar-chart {
+  position: relative;
+  display: flex;
+  height: 200px;
+  margin: 12px 0 26px 44px;
+}
+
+.bar-grid {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--wa-border);
+}
+
+.bar-grid::before {
+  content: attr(data-label);
+  position: absolute;
+  right: 100%;
+  padding-right: 8px;
+  color: var(--wa-text-muted);
+  font-size: 11.5px;
+  transform: translateY(-50%);
+}
+
+.bar-col {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+}
+
+.bar-col:hover,
+.bar-col:focus-visible {
+  background: var(--wa-accent-wash);
+}
+
+.bar-fill {
+  position: relative;
+  width: calc(100% - 2px);
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--wa-accent);
+}
+
+.bar-label {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 6px;
+  color: var(--wa-text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.bar-tip {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 50%;
+  display: none;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--wa-text);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tip-left .bar-tip {
+  right: 50%;
+  left: auto;
+}
+
+.bar-col:hover .bar-tip,
+.bar-col:focus-visible .bar-tip {
+  display: block;
+}
+
+.data-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#sentRows .break {
+  min-width: 150px;
+}
+
+.sent-text {
+  min-width: 220px;
+  max-width: 480px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+
+.sent-text .clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The connection card sits beside the two shorter cards. */
+.connection-grid {
+  align-items: start;
+}
+
+.connection-grid .card {
+  margin: 0;
+}
+
+@media (min-width: 901px) {
+  .connection-grid {
+    grid-template-rows: auto 1fr;
+  }
+
+  .connection-grid .card:first-child {
+    grid-row: span 2;
+    height: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .table-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
 /* ===== FOOTER ===== */
 .app-footer {
   flex-shrink: 0;
@@ -4047,7 +4212,7 @@ input[type='file']::file-selector-button {
   border-top: 1px solid var(--wa-border);
   background: var(--wa-white);
   color: var(--wa-text-muted);
-  font-size: 12px;
+  font-size: 16px;
   text-align: center;
 }
 

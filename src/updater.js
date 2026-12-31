@@ -51,14 +51,14 @@ export function readPackageMeta(pkgPath = PKG_PATH) {
     const pkg = JSON.parse(raw);
     const repoUrl = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url || '';
     return {
-      name: String(pkg.name || 'rabopnik-whatsapp-gateway'),
+      name: String(pkg.name || 'whatsapp-gateway'),
       version: String(pkg.version || '1.0.0'),
       description: String(pkg.description || ''),
       repositoryRepo: parseGitHubRepo(repoUrl),
     };
   } catch {
     return {
-      name: 'rabopnik-whatsapp-gateway',
+      name: 'whatsapp-gateway',
       version: '1.0.0',
       description: '',
       repositoryRepo: '',

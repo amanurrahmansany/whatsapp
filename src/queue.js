@@ -53,6 +53,7 @@ export class MessageQueue {
    * @param {number} [options.maxDelayMs=7500]
    * @param {number} [options.dailyLimit=500]
    * @param {string | null} [options.logFile=null]
+   * @param {(job: object) => void} [options.onFinished] Called once for each job that was sent or failed for good
    * @param {string | null} [options.stateFile=null]
    * @param {() => boolean} [options.isReadyFn]
    * @param {number} [options.reconnectWaitMs=2000]
@@ -67,6 +68,7 @@ export class MessageQueue {
     maxDelayMs = 7500,
     dailyLimit = 500,
     logFile = null,
+    onFinished = null,
     stateFile = null,
     isReadyFn = null,
     reconnectWaitMs = DEFAULT_RECONNECT_WAIT_MS,
@@ -83,6 +85,7 @@ export class MessageQueue {
     this.maxDelayMs = Math.max(this.minDelayMs, maxDelayMs);
     this.dailyLimit = Math.max(0, dailyLimit);
     this.logFile = logFile;
+    this.onFinished = onFinished;
     this.stateFile = stateFile;
     this.mediaDir = stateFile ? path.join(path.dirname(stateFile), 'queue-media') : null;
     this.isReadyFn = typeof isReadyFn === 'function' ? isReadyFn : null;
@@ -189,6 +192,8 @@ export class MessageQueue {
               message: entry.message || '',
               media: entry.media ?? null,
               metadata: entry.metadata ?? null,
+              sentBy: entry.sentBy ?? null,
+              source: entry.source ?? null,
               status: entry.status === 'failed' ? 'failed' : 'sent',
               messageId: entry.messageId ?? null,
               error: entry.error ?? null,
@@ -226,6 +231,8 @@ export class MessageQueue {
         media: job.media ?? null,
         mediaKey: job.mediaKey ?? null,
         metadata: job.metadata ?? null,
+        sentBy: job.sentBy ?? null,
+        source: job.source ?? null,
         ...(typeof job.minDelayMs === 'number' ? { minDelayMs: job.minDelayMs } : {}),
         ...(typeof job.maxDelayMs === 'number' ? { maxDelayMs: job.maxDelayMs } : {}),
         retryCount: job.retryCount || 0,
@@ -398,6 +405,15 @@ export class MessageQueue {
     }
   }
 
+  async _recordFinished(job) {
+    try {
+      this.onFinished?.({ ...job });
+    } catch (err) {
+      console.error('[Queue] Finished-job handler failed:', err.message);
+    }
+    await this._appendLog(job);
+  }
+
   async _appendLog(job) {
     if (!this.logFile) return;
     try {
@@ -416,6 +432,8 @@ export class MessageQueue {
         media: job.media ?? null,
         error: job.error ?? null,
         metadata: job.metadata ?? null,
+        sentBy: job.sentBy ?? null,
+        source: job.source ?? null,
         createdAt: job.createdAt,
         completedAt: job.sentAt ?? job.failedAt ?? new Date(this.nowFn()).toISOString(),
       });
@@ -427,9 +445,9 @@ export class MessageQueue {
 
   /**
    * Add a single message (text and/or media) to the queue.
-   * @param {{ phone: string, jid: string, message: string, batchId?: string | null, metadata?: Record<string, unknown> | null, minDelayMs?: number, maxDelayMs?: number, mediaPayload?: object | null }} payload
+   * @param {{ phone: string, jid: string, message: string, batchId?: string | null, metadata?: Record<string, unknown> | null, minDelayMs?: number, maxDelayMs?: number, mediaPayload?: object | null, sentBy?: string | null, source?: string | null }} payload
    */
-  enqueue({ phone, jid, message, batchId = null, metadata = null, minDelayMs, maxDelayMs, mediaPayload = null }) {
+  enqueue({ phone, jid, message, batchId = null, metadata = null, minDelayMs, maxDelayMs, mediaPayload = null, sentBy = null, source = null }) {
     if (this.stopped) {
       throw new Error('Queue is stopped and cannot accept new messages.');
     }
@@ -453,6 +471,8 @@ export class MessageQueue {
       media: mediaSummary,
       ...(mediaKey ? { mediaKey } : {}),
       metadata,
+      sentBy,
+      source,
       ...(typeof minDelayMs === 'number' ? { minDelayMs: Math.max(0, Math.round(minDelayMs)) } : {}),
       ...(typeof maxDelayMs === 'number' ? { maxDelayMs: Math.max(0, Math.round(maxDelayMs)) } : {}),
       status: 'queued',
@@ -482,9 +502,10 @@ export class MessageQueue {
   /**
    * Add a batch of messages to the queue under a shared batchId.
    * @param {Array<{ phone: string, jid: string, message: string, metadata?: Record<string, unknown> | null, minDelayMs?: number, maxDelayMs?: number, mediaPayload?: object | null }>} items
-   * @param {string} [batchId]
+   * @param {{ sentBy?: string | null, source?: string | null }} [origin] Who queued the batch, and from where
    */
-  enqueueBatch(items, batchId = crypto.randomUUID()) {
+  enqueueBatch(items, { sentBy = null, source = null } = {}) {
+    const batchId = crypto.randomUUID();
     const queued = items.map((item) =>
       this.enqueue({
         phone: item.phone,
@@ -495,6 +516,8 @@ export class MessageQueue {
         minDelayMs: item.minDelayMs,
         maxDelayMs: item.maxDelayMs,
         mediaPayload: item.mediaPayload ?? null,
+        sentBy,
+        source,
       })
     );
     return { batchId, count: queued.length, jobs: queued };
@@ -505,12 +528,13 @@ export class MessageQueue {
     return job ? { ...job } : null;
   }
 
-  listJobs({ status = null, batchId = null, limit = 50 } = {}) {
+  listJobs({ status = null, batchId = null, sentBy = null, limit = 50 } = {}) {
     const result = [];
     const values = Array.from(this.jobs.values()).reverse();
     for (const job of values) {
       if (status && job.status !== status) continue;
       if (batchId && job.batchId !== batchId) continue;
+      if (sentBy && job.sentBy !== sentBy) continue;
       result.push({ ...job });
       if (result.length >= limit) break;
     }
@@ -611,7 +635,7 @@ export class MessageQueue {
           job.status = 'failed';
           job.error = `Daily limit of ${this.dailyLimit} messages reached.`;
           job.failedAt = new Date(this.nowFn()).toISOString();
-          await this._appendLog(job);
+          await this._recordFinished(job);
           await this._cleanupMediaFileIfUnused(job.mediaKey);
           void this._persistState();
           this._emitUpdate();
@@ -682,7 +706,7 @@ export class MessageQueue {
           }
         }
 
-        await this._appendLog(job);
+        await this._recordFinished(job);
         await this._cleanupMediaFileIfUnused(job.mediaKey);
         await this._persistState();
         this._emitUpdate();

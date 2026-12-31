@@ -13,6 +13,7 @@
 - **Anti-Ban কিউ প্রটেকশন**: প্রতিটি মেসেজের মাঝে র‍্যান্ডম বিরতি (`3.5–7.5` সেকেন্ড) ও দৈনিক মেসেজ লিমিট (`DAILY_LIMIT=500`) থাকে, যাতে নাম্বার ব্লক হওয়ার ঝুঁকি কমে।
 - **লগইন ও 2FA**: প্রতিটি ইউজারের আলাদা পাসওয়ার্ড ও Google Authenticator কোড। রোল দুটি: Admin ও Operator।
 - **Audit log**: কে, কখন, কোন IP থেকে কী করেছে তার রেকর্ড।
+- **Dashboard ও Sent log** (শুধু Admin): কোন ইউজার কতগুলো মেসেজ, কাকে, কী পাঠিয়েছে।
 - **Local AI Webhook (ঐচ্ছিক)**: কাস্টমার রিপ্লাই দিলে `.env`-এ `WEBHOOK_URL` সেট করে আপনার Local AI/সার্ভারে পাঠাতে পারবেন।
 
 ---
@@ -42,14 +43,14 @@ npm start
 3. ফোনের **Google Authenticator** দিয়ে QR স্ক্যান করে ৬-সংখ্যার কোড দিন।
 4. ৮টি recovery code একবারই দেখাবে। নিরাপদ জায়গায় রাখুন।
 
-অন্যদের জন্য **Users** থেকে অ্যাকাউন্ট খুলুন। প্রথম লগইনে তারা নিজেদের QR পাবে। Audit log ও ইউজার তালিকা শুধু Admin দেখতে পায়। নিজের পাসওয়ার্ড সবাই **Users** থেকে বদলাতে পারে।
+অন্যদের জন্য **Users** থেকে অ্যাকাউন্ট খুলুন। প্রথম লগইনে তারা নিজেদের QR পাবে। Dashboard, Sent log, Connection, Audit log ও ইউজার তালিকা শুধু Admin দেখতে পায়। Operator শুধু নিজের পাঠানো মেসেজের তালিকা ও শিডিউল দেখে, তবে Chats পেজে নম্বরটির সব চ্যাট সবাই দেখে। নিজের পাসওয়ার্ড সবাই **Users** থেকে বদলাতে পারে।
 
 - **ফোন হারালে:** recovery code দিয়ে লগইন করুন, অথবা Admin **Users → Reset 2FA** চাপলে পরের লগইনে নতুন QR আসবে।
 - **কেউই ঢুকতে না পারলে:** গেটওয়ের পিসিতে `npm run reset-user -- <username>` চালান।
 - **কোড না মিললে:** গেটওয়ের পিসি ও ফোনের সময় ঠিক আছে কিনা দেখুন।
 
 ### স্টেপ ৪: হোয়াটসঅ্যাপ লিংক (QR স্ক্যান)
-1. ব্রাউজারে খুলুন: `http://127.0.0.1:3847` (অথবা টার্মিনালেও QR দেখাবে)।
+1. ব্রাউজারে খুলুন: `http://127.0.0.1:3847`।
 2. ফোনে **WhatsApp -> Settings / Menu -> Linked Devices -> Link a Device** দিয়ে QR কোডটি স্ক্যান করুন।
 3. স্ট্যাটাস **CONNECTED** হলেই API ব্যবহারের জন্য প্রস্তুত!
 
@@ -92,7 +93,7 @@ sudo timedatectl set-timezone Asia/Dhaka
 npm start
 ```
 
-- QR কোড টার্মিনালেই দেখাবে। ফোনে **WhatsApp -> Linked Devices -> Link a Device** দিয়ে স্ক্যান করুন।
+- QR কোড ড্যাশবোর্ডের **Connection** পেজে দেখাবে (VPS হলে আগে ধাপ ৪-এর SSH টানেল দিন)। ফোনে **WhatsApp -> Linked Devices -> Link a Device** দিয়ে স্ক্যান করুন।
 - Ubuntu Desktop হলে ব্রাউজারে `http://127.0.0.1:3847` খুলুন (`npm run open` দিলে নিজেই খুলবে)।
 - বন্ধ করতে `Ctrl+C` চাপুন।
 
@@ -140,7 +141,7 @@ sudo systemctl enable --now whatsapp-gateway
 | বন্ধ করা | `sudo systemctl stop whatsapp-gateway` |
 
 ### আপডেট করা
-ড্যাশবোর্ডের **Install and restart** বাটন শুধু Windows-এ কাজ করে। Ubuntu-তে:
+নতুন ভার্সন GitHub-এ push করার পর Ubuntu-তে:
 
 ```bash
 cd ~/whatsapp-gateway
@@ -153,7 +154,7 @@ sudo systemctl restart whatsapp-gateway
 - `auth_info/` ফোল্ডারে আপনার WhatsApp লগইন থাকে। এটি কাউকে দেবেন না বা Git-এ তুলবেন না।
 - একই `auth_info/` দিয়ে একসাথে দুই জায়গায় গেটওয়ে চালাবেন না, এতে সেশন conflict হয়।
 - `HOST=0.0.0.0` দিলে পাসওয়ার্ড HTTP-তে খোলা অবস্থায় যায়। এর বদলে SSH টানেল বা HTTPS ব্যবহার করুন।
-- `data/users.json`-এ লগইন ও 2FA তথ্য থাকে, `logs/audit.jsonl`-এ audit log। এগুলোও শেয়ার করবেন না।
+- `data/users.json`-এ লগইন ও 2FA তথ্য থাকে, `logs/audit.jsonl`-এ audit log, `logs/sent-messages.jsonl`-এ কে কাকে কী পাঠিয়েছে (মেসেজের লেখাসহ)। এগুলোও শেয়ার করবেন না।
 - Python উদাহরণগুলো Ubuntu-তে `python` এর বদলে `python3` দিয়ে চালান।
 
 ---

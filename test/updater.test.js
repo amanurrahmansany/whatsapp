@@ -23,7 +23,7 @@ test('compareSemver compares major/minor/patch versions accurately', () => {
 
 test('readPackageMeta reads repository package.json and falls back safely', async () => {
   const meta = readPackageMeta();
-  assert.equal(meta.name, 'rabopnik-whatsapp-gateway');
+  assert.equal(meta.name, 'whatsapp-gateway');
   assert.match(meta.version, /^\d+\.\d+\.\d+/);
 
   const missingMeta = readPackageMeta(path.join(os.tmpdir(), `nonexistent-${Date.now()}.json`));

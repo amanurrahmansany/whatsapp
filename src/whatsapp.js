@@ -529,7 +529,6 @@ export class WhatsAppGateway {
    * @param {() => Promise<{ version?: [number, number, number], error?: unknown }>} [options.fetchVersionFn]
    * @param {typeof QRCode} [options.qrModule]
    * @param {typeof fetch} [options.fetchFn]
-   * @param {boolean} [options.printTerminalQr=true]
    */
   constructor({
     authDir,
@@ -544,7 +543,6 @@ export class WhatsAppGateway {
     fetchVersionFn = null,
     qrModule = QRCode,
     fetchFn = globalThis.fetch,
-    printTerminalQr = true,
   }) {
     this.authDir = authDir;
     this.waLogLevel = waLogLevel;
@@ -560,7 +558,6 @@ export class WhatsAppGateway {
     this.fetchVersionFn = fetchVersionFn;
     this.qrModule = qrModule;
     this.fetchFn = fetchFn;
-    this.printTerminalQr = printTerminalQr;
 
     this.sock = null;
     this.status = 'disconnected';
@@ -692,9 +689,6 @@ export class WhatsAppGateway {
     const { state, saveCreds } = await this.authStateFactory(this.authDir);
     this.hadRegisteredSession = Boolean(state?.creds?.registered);
     const version = await this._resolveVersion();
-    if (version) {
-      console.log(`[WhatsApp] Using WA Web version ${version.join('.')}`);
-    }
 
     const sock = this.socketFactory({
       auth: state,
@@ -970,19 +964,12 @@ export class WhatsAppGateway {
       this.user = null;
       this.qr = qr;
       try {
-        const [dataUrl, buffer, terminalStr] = await Promise.all([
+        const [dataUrl, buffer] = await Promise.all([
           this.qrModule.toDataURL(qr),
           this.qrModule.toBuffer(qr),
-          this.printTerminalQr
-            ? this.qrModule.toString(qr, { type: 'terminal', small: true })
-            : Promise.resolve(''),
         ]);
         this.qrDataUrl = dataUrl;
         this.qrBuffer = buffer;
-        if (this.printTerminalQr && terminalStr) {
-          console.log('\n[WhatsApp] Scan QR code with WhatsApp -> Linked Devices:\n');
-          console.log(terminalStr);
-        }
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : String(err);
       }
@@ -1044,7 +1031,7 @@ export class WhatsAppGateway {
           this._scheduleReconnect(1500);
           return;
         }
-        console.warn('[WhatsApp] Session logged out. Click "Generate New QR" / "Logout Session" to scan a new QR.');
+        console.warn('[WhatsApp] Session logged out. Open Connection in the dashboard and click "Unlink / new QR".');
         return;
       }
 
@@ -1343,9 +1330,6 @@ export class WhatsAppGateway {
     if (!msg?.key) return null;
     const preview = extractIncomingPreview(msg);
     if (!preview.text) {
-      if (msg.key.fromMe && msg.messageStubType === 2) {
-        console.warn(`[WhatsApp] Phone-sent message ${msg.key.id || ''} in ${msg.key.remoteJid || 'unknown'} arrived as CIPHERTEXT (waiting for phone retry).`);
-      }
       return null;
     }
 
@@ -1883,6 +1867,16 @@ export class WhatsAppGateway {
 
   getChatMessages(jid, options = {}) {
     return this.chatStore.getMessages(jid, options);
+  }
+
+  getChatMessage(jid, messageId) {
+    return this.chatStore.getMessageById(jid, messageId);
+  }
+
+  /** Group subject or contact name, from what is already known locally. */
+  getChatName(jid) {
+    const group = this.lastGroupsSnapshot?.find?.((g) => g.id === jid);
+    return group?.subject || this.chatStore.chats.get(this.chatStore.resolveAlias(jid))?.name || '';
   }
 
   markChatRead(jid) {

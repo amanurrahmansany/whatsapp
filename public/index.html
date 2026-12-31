@@ -20,6 +20,11 @@
           </span>
         </button>
 
+        <button type="button" class="nav-btn admin-only hidden" data-tab="dashboard" title="Dashboard" onclick="switchTab('dashboard')">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"></line><rect x="5" y="11" width="3" height="6"></rect><rect x="10.5" y="5" width="3" height="12"></rect><rect x="16" y="8" width="3" height="9"></rect></svg>
+          <span class="nav-label">Dashboard</span>
+        </button>
+
         <button type="button" class="nav-btn active" data-tab="chats" title="Chats" onclick="switchTab('chats')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
           <span class="nav-label">Chats</span>
@@ -50,7 +55,7 @@
           <span class="rail-badge zero" id="navInboxBadge">0</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="connection" title="WhatsApp connection" onclick="switchTab('connection')">
+        <button type="button" class="nav-btn admin-only hidden" data-tab="connection" title="WhatsApp connection" onclick="switchTab('connection')">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3z"></path><path d="M21 14v7h-7"></path></svg>
           <span class="nav-label">Connection</span>
           <span class="nav-status" id="navConnectionDot"></span>
@@ -58,6 +63,11 @@
       </div>
 
       <div class="wa-rail-group">
+        <button type="button" class="nav-btn admin-only hidden" data-tab="sentlog" title="Sent messages by user" onclick="switchTab('sentlog')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+          <span class="nav-label">Sent log</span>
+        </button>
+
         <button type="button" class="nav-btn admin-only hidden" data-tab="audit" title="Audit log" onclick="switchTab('audit')">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="14" y2="17"></line></svg>
           <span class="nav-label">Audit log</span>
@@ -197,7 +207,7 @@
         <div>
           <strong>WhatsApp is not connected.</strong> <span id="quickQrStatusText"></span>
         </div>
-        <button type="button" class="green small" onclick="switchTab('connection')">Connect</button>
+        <button type="button" class="green small admin-only hidden" onclick="switchTab('connection')">Connect</button>
       </div>
 
       <!-- TAB 0 (DEFAULT): LIVE WHATSAPP DESKTOP CONVERSATION -->
@@ -392,7 +402,7 @@
                     <div class="wa-kpi-tile-val" id="qTileDaily">0/500</div>
                   </div>
                 </div>
-                <div class="row">
+                <div class="row admin-only hidden">
                   <button type="button" class="secondary small" id="queuePauseBtn" onclick="pauseMessageQueue()">Pause</button>
                   <button type="button" class="green small" id="queueResumeBtn" onclick="resumeMessageQueue()">Resume</button>
                 </div>
@@ -629,6 +639,87 @@
         </div>
       </section>
 
+      <!-- DASHBOARD (ADMIN) -->
+      <section id="tab-dashboard" class="tab-section hidden">
+        <header class="wa-panel-header">
+          <h2>Dashboard</h2>
+          <select id="dashRange" class="header-select" aria-label="Period" onchange="loadDashboard()">
+                <option value="1">Today</option>
+                <option value="7" selected>Last 7 days</option>
+                <option value="30">Last 30 days</option>
+          </select>
+        </header>
+        <div class="wa-panel-scroll">
+          <div class="stat-tiles">
+            <div class="stat-tile"><span class="stat-label">Sent</span><span class="stat-value" id="statSent">0</span></div>
+            <div class="stat-tile"><span class="stat-label">Failed</span><span class="stat-value" id="statFailed">0</span></div>
+            <div class="stat-tile"><span class="stat-label">Recipients</span><span class="stat-value" id="statRecipients">0</span></div>
+            <div class="stat-tile"><span class="stat-label">In queue now</span><span class="stat-value" id="statPending">0</span></div>
+            <div class="stat-tile"><span class="stat-label">Queue sends today / limit</span><span class="stat-value" id="statDaily">0</span></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3 id="dashChartTitle">Messages sent per day</h3></div>
+            <div class="bar-chart" id="dashChart"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>By user</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>User</th><th class="num">Sent</th><th class="num">Failed</th><th>Sent from</th><th>Last message</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody id="dashUserRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="msg" id="dashMsg" role="status"></div>
+        </div>
+      </section>
+
+      <!-- SENT LOG (ADMIN) -->
+      <section id="tab-sentlog" class="tab-section hidden">
+        <header class="wa-panel-header">
+          <h2>Sent log</h2>
+          <button type="button" class="secondary small" onclick="loadSentLog()">Refresh</button>
+        </header>
+        <div class="wa-panel-scroll">
+          <div class="card">
+            <div class="table-toolbar">
+              <input id="sentSearch" type="text" placeholder="Search recipient or message" aria-label="Search sent messages" oninput="onSentSearch()" />
+              <select id="sentUser" aria-label="User" onchange="loadSentLog(0)"><option value="">All users</option></select>
+              <select id="sentSource" aria-label="Sent from" onchange="loadSentLog(0)">
+                <option value="">All sources</option>
+                <option>Chat</option>
+                <option>Direct</option>
+                <option>Broadcast</option>
+                <option>Schedule</option>
+                <option>Forward</option>
+                <option>API</option>
+              </select>
+              <select id="sentResult" aria-label="Result" onchange="loadSentLog(0)">
+                <option value="all">All results</option>
+                <option value="sent">Sent</option>
+                <option value="failed">Failed</option>
+              </select>
+              <select id="sentDays" aria-label="Period" onchange="loadSentLog(0)">
+                <option value="1">Today</option>
+                <option value="7" selected>Last 7 days</option>
+                <option value="30">Last 30 days</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Time</th><th>User</th><th>To</th><th>Message</th><th>Sent from</th><th>Result</th></tr></thead>
+                <tbody id="sentRows"></tbody>
+              </table>
+            </div>
+            <div class="table-pager">
+              <span class="muted" id="sentRange"></span>
+              <button type="button" class="secondary small" id="sentPrev" onclick="moveSentPage(-1)">Previous</button>
+              <button type="button" class="secondary small" id="sentNext" onclick="moveSentPage(1)">Next</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- WHATSAPP CONNECTION -->
       <section id="tab-connection" class="tab-section hidden">
         <header class="wa-panel-header">
@@ -639,7 +730,7 @@
           </div>
         </header>
         <div class="wa-panel-scroll">
-          <div class="wa-panel-grid">
+          <div class="wa-panel-grid connection-grid">
             <div class="card">
               <div class="card-header">
                 <div>
@@ -796,7 +887,7 @@
           </div>
         </div>
       </section>
-      <footer class="app-footer">© 2026 Developed by <a href="https://amanurrahmansany.github.io/Port/" target="_blank" rel="noopener noreferrer">AR-Sany</a></footer>
+      <footer class="app-footer">© 2027 Developed by <a href="https://amanurrahmansany.github.io/Port/" target="_blank" rel="noopener noreferrer">AR-Sany</a></footer>
     </main>
   </div>
 

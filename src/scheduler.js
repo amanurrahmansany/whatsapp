@@ -181,9 +181,11 @@ export class MessageScheduler {
     }
   }
 
-  async list() {
+  /** With `createdBy`, only that user's schedules. */
+  async list({ createdBy = null } = {}) {
     const items = await this._readAllRaw();
     return items
+      .filter((item) => !createdBy || item.createdBy === createdBy)
       .map((item) => this._sanitizePublic(item))
       .sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt));
   }
@@ -198,6 +200,7 @@ export class MessageScheduler {
     repeat = 'once',
     minDelayMs,
     maxDelayMs,
+    createdBy = null,
   }) {
     if (!VALID_REPEATS.has(repeat)) {
       throw new Error('Field "repeat" must be once, daily, weekly, or monthly.');
@@ -230,6 +233,7 @@ export class MessageScheduler {
       lastRunAt: null,
       lastBatchId: null,
       lastError: null,
+      createdBy,
       createdAt: new Date(this.nowFn()).toISOString(),
     };
 
@@ -294,7 +298,7 @@ export class MessageScheduler {
       }
     }
 
-    return this.queue.enqueueBatch(items);
+    return this.queue.enqueueBatch(items, { sentBy: schedule.createdBy ?? null, source: 'Schedule' });
   }
 
   async triggerNow(id) {

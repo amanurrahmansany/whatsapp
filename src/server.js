@@ -261,7 +261,7 @@ function parseAddMembersPayload(body, config) {
  * Create the Express HTTP app exposing the WhatsApp REST API and localhost QR UI.
  * With `auth` set, every API route needs a signed-in session or the API key. Without it (tests, embedding)
  * only the API key is checked.
- * @param {{ gateway: object, queue: object, config: object, auth?: object, audit?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
+ * @param {{ gateway: object, queue: object, config: object, auth?: object, audit?: object, messageLog?: object, notesStore?: GroupNotesStore, scheduler?: MessageScheduler, memberAddQueue?: MemberAddQueue }} deps
  */
 export function createApp({
   gateway,
@@ -287,6 +287,7 @@ export function createApp({
   applyUpdateFn = spawnWindowsUpdater,
   auth = null,
   audit = null,
+  messageLog = null,
 }) {
   const app = express();
   const sseClosers = new Set();
@@ -381,6 +382,34 @@ export function createApp({
   const requireApiKey = createAuthMiddleware();
   const requireSseApiKey = createAuthMiddleware({ allowQuery: true });
 
+  // Operators send messages. The WhatsApp account, its limits and the shared queue belong to admins.
+  const isOperator = (req) => Boolean(req.user && req.user.role !== 'admin');
+  const blockOperators = (req, res, next) => {
+    if (isOperator(req)) return res.status(403).json({ error: 'Admin access required.' });
+    return next();
+  };
+  /** Operators see only what they sent or scheduled themselves. `null` means no filter. */
+  const ownerFilter = (req) => (isOperator(req) ? req.user.username : null);
+  const canUseSchedule = async (req) => {
+    const owner = ownerFilter(req);
+    return !owner || (await scheduler.list({ createdBy: owner })).some((s) => s.id === req.params.id);
+  };
+  const origin = (req, source) => ({ sentBy: req.actor || null, source: req.user ? source : 'API' });
+
+  /** Send right away (not through the queue) and note the outcome in the message log. */
+  const sendNow = async (req, source, { jid, text = '', media = null }, send) => {
+    const { sentBy, source: from } = origin(req, source);
+    const entry = { user: sentBy, source: from, to: jid, name: gateway.getChatName?.(jid), text, media };
+    try {
+      const result = await send();
+      messageLog?.record(entry);
+      return result;
+    } catch (err) {
+      messageLog?.record({ ...entry, ok: false, error: err.message });
+      throw err;
+    }
+  };
+
   const isSignedIn = (req) => Boolean(auth?.getSessionUser(readSessionToken(req)));
 
   app.get('/', (req, res) => {
@@ -408,6 +437,32 @@ export function createApp({
       return next();
     });
     app.use('/api', createAuthRouter({ auth, audit, requireSession, requireAdmin }));
+
+    if (messageLog) {
+      const readDays = (req) => ([1, 7, 30].includes(Number(req.query.days)) ? Number(req.query.days) : 7);
+      app.get('/api/overview', requireAdmin, (req, res) => {
+        const { pending, dailySent, dailyLimit } = queue.getStats();
+        res.json({
+          ...messageLog.overview({ days: readDays(req), usernames: auth.listUsers().map((u) => u.username) }),
+          queue: { pending, dailySent, dailyLimit },
+        });
+      });
+      app.get('/api/sent-messages', requireAdmin, (req, res) => {
+        const text = (name) => (typeof req.query[name] === 'string' ? req.query[name] : '');
+        res.json({
+          ...messageLog.list({
+            user: text('user'),
+            source: text('source'),
+            result: text('result'),
+            query: text('q'),
+            days: readDays(req),
+            offset: Math.max(0, Number.parseInt(text('offset'), 10) || 0),
+            limit: Math.min(200, Math.max(1, Number.parseInt(text('limit'), 10) || 50)),
+          }),
+          users: [...new Set([...auth.listUsers().map((u) => u.username), ...messageLog.senders()])].sort(),
+        });
+      });
+    }
   }
 
   app.get('/favicon.ico', (_req, res) => {
@@ -458,6 +513,7 @@ export function createApp({
     let pushTimer = null;
 
     const sessionToken = req.user ? readSessionToken(req) : '';
+    const owner = ownerFilter(req);
     const sendSnapshot = async () => {
       if (closed) return;
       if (sessionToken && !auth.getSessionUser(sessionToken)) {
@@ -469,14 +525,14 @@ export function createApp({
         const qrState = conn.status === 'qr' && typeof gateway.getQr === 'function' ? gateway.getQr() : null;
         const [memberAdd, schedules] = await Promise.all([
           memberAddQueue.getStatus(),
-          scheduler.list(),
+          scheduler.list({ createdBy: owner }),
         ]);
         const payload = {
           connection: conn,
-          qrDataUrl: qrState?.qrDataUrl || null,
+          qrDataUrl: (!owner && qrState?.qrDataUrl) || null,
           queue: queue.getStats(),
           inbox: typeof gateway.getInbox === 'function' ? gateway.getInbox(15) : [],
-          jobs: queue.listJobs({ limit: 15 }),
+          jobs: queue.listJobs({ limit: 15, sentBy: owner }),
           memberAdd,
           schedules,
           update: autoUpdater ? autoUpdater.getStatus() : null,
@@ -602,19 +658,20 @@ export function createApp({
     }
   };
 
-  app.post('/api/settings', requireApiKey, handleUpdateSettings);
-  app.put('/api/settings', requireApiKey, handleUpdateSettings);
+  app.post('/api/settings', requireApiKey, blockOperators, handleUpdateSettings);
+  app.put('/api/settings', requireApiKey, blockOperators, handleUpdateSettings);
 
-  app.get('/api/qr', requireApiKey, (_req, res) => {
+  app.get('/api/qr', requireApiKey, (req, res) => {
     const qrState = gateway.getQr();
-    res.json({
+    if (isOperator(req)) return res.json({ status: qrState.status, qr: null, qrDataUrl: null });
+    return res.json({
       status: qrState.status,
       qr: qrState.qr,
       qrDataUrl: qrState.qrDataUrl,
     });
   });
 
-  app.get('/api/qr.png', requireApiKey, (_req, res) => {
+  app.get('/api/qr.png', requireApiKey, blockOperators, (_req, res) => {
     const qrState = gateway.getQr();
     if (!qrState.qrBuffer) {
       return res.status(404).json({ error: 'No active QR code available.' });
@@ -652,7 +709,8 @@ export function createApp({
           });
         }
         if (mediaItems.length === 0) {
-          const result = await gateway.sendText(normalized.jid, cleanMessage);
+          const result = await sendNow(req, 'Direct', { jid: normalized.jid, text: cleanMessage }, () =>
+            gateway.sendText(normalized.jid, cleanMessage));
           return res.json({
             ok: true,
             immediate: true,
@@ -666,7 +724,8 @@ export function createApp({
         for (let i = 0; i < mediaItems.length; i += 1) {
           const item = mediaItems[i];
           const caption = i === 0 ? cleanMessage : '';
-          const sent = await gateway.sendContent(normalized.jid, toBaileysMessageContent(item, caption));
+          const sent = await sendNow(req, 'Direct', { jid: normalized.jid, text: caption, media: item }, () =>
+            gateway.sendContent(normalized.jid, toBaileysMessageContent(item, caption)));
           messageIds.push(sent?.messageId ?? null);
         }
         return res.json({
@@ -690,6 +749,7 @@ export function createApp({
           message: cleanMessage,
           mediaPayload: singleMedia,
           metadata: cleanMeta,
+          ...origin(req, 'Direct'),
         });
         return res.status(202).json({
           ok: true,
@@ -706,7 +766,7 @@ export function createApp({
         mediaPayload: mediaItem,
         metadata: cleanMeta,
       }));
-      const batch = queue.enqueueBatch(items);
+      const batch = queue.enqueueBatch(items, origin(req, 'Direct'));
       return res.status(202).json({
         ok: true,
         queued: true,
@@ -787,7 +847,7 @@ export function createApp({
       }
     }
 
-    const result = queue.enqueueBatch(normalizedItems);
+    const result = queue.enqueueBatch(normalizedItems, origin(req, 'Bulk'));
     return res.status(202).json({
       ok: true,
       batchId: result.batchId,
@@ -808,25 +868,25 @@ export function createApp({
     const limit = Number.isNaN(rawLimit) ? 50 : Math.min(200, Math.max(1, rawLimit));
 
     res.json({
-      jobs: queue.listJobs({ status, batchId, limit }),
+      jobs: queue.listJobs({ status, batchId, limit, sentBy: ownerFilter(req) }),
       stats: queue.getStats(),
     });
   });
 
   app.get('/api/jobs/:id', requireApiKey, (req, res) => {
     const job = queue.getJob(req.params.id);
-    if (!job) {
+    if (!job || (isOperator(req) && job.sentBy !== req.user.username)) {
       return res.status(404).json({ error: 'Job not found.' });
     }
     return res.json({ job });
   });
 
-  app.post('/api/queue/pause', requireApiKey, (_req, res) => {
+  app.post('/api/queue/pause', requireApiKey, blockOperators, (_req, res) => {
     const stats = typeof queue.pause === 'function' ? queue.pause() : queue.getStats();
     return res.json({ ok: true, stats });
   });
 
-  app.post('/api/queue/resume', requireApiKey, (_req, res) => {
+  app.post('/api/queue/resume', requireApiKey, blockOperators, (_req, res) => {
     const stats = typeof queue.resume === 'function' ? queue.resume() : queue.getStats();
     return res.json({ ok: true, stats });
   });
@@ -1262,11 +1322,13 @@ export function createApp({
       if (typeof gateway.forwardChatMessage !== 'function') {
         return res.status(501).json({ error: 'Forwarding is not supported by this gateway instance.' });
       }
-      const results = await gateway.forwardChatMessage({
-        fromJid: normalizedFrom,
-        messageId: messageId.trim(),
-        toJids: normalizedTargets,
-      });
+      const original = gateway.getChatMessage?.(normalizedFrom, messageId.trim());
+      const media = original?.mediaId ? { kind: original.mediaType, fileName: original.fileName } : null;
+      const results = [];
+      for (const jid of normalizedTargets) {
+        results.push(...await sendNow(req, 'Forward', { jid, text: original?.text, media }, () =>
+          gateway.forwardChatMessage({ fromJid: normalizedFrom, messageId: messageId.trim(), toJids: [jid] })));
+      }
       return res.json({ ok: true, count: results.length, results });
     } catch (err) {
       return next(err);
@@ -1325,12 +1387,14 @@ export function createApp({
       const sendOpts = cleanReplyId ? { replyToMessageId: cleanReplyId } : {};
       const messageIds = [];
       if (parsedMedia.length === 0) {
-        const sent = await gateway.sendText(jid, cleanMessage, sendOpts);
+        const sent = await sendNow(req, 'Chat', { jid, text: cleanMessage }, () => gateway.sendText(jid, cleanMessage, sendOpts));
         if (sent?.messageId) messageIds.push(sent.messageId);
       } else {
         for (let i = 0; i < parsedMedia.length; i += 1) {
-          const content = toBaileysMessageContent(parsedMedia[i], i === 0 ? cleanMessage : '');
-          const sent = await gateway.sendContent(jid, content, i === 0 ? sendOpts : {});
+          const caption = i === 0 ? cleanMessage : '';
+          const content = toBaileysMessageContent(parsedMedia[i], caption);
+          const sent = await sendNow(req, 'Chat', { jid, text: caption, media: parsedMedia[i] }, () =>
+            gateway.sendContent(jid, content, i === 0 ? sendOpts : {}));
           if (sent?.messageId) messageIds.push(sent.messageId);
         }
       }
@@ -1503,7 +1567,7 @@ export function createApp({
       }
     }
 
-    const result = queue.enqueueBatch(normalizedItems);
+    const result = queue.enqueueBatch(normalizedItems, origin(req, 'Broadcast'));
     return res.status(202).json({
       ok: true,
       batchId: result.batchId,
@@ -1688,9 +1752,9 @@ export function createApp({
     }
   });
 
-  app.get('/api/schedules', requireApiKey, async (_req, res, next) => {
+  app.get('/api/schedules', requireApiKey, async (req, res, next) => {
     try {
-      const schedules = await scheduler.list();
+      const schedules = await scheduler.list({ createdBy: ownerFilter(req) });
       return res.json({ schedules });
     } catch (err) {
       return next(err);
@@ -1823,6 +1887,7 @@ export function createApp({
         mediaSummary,
         scheduledAt,
         repeat: cleanRepeat,
+        createdBy: req.actor || null,
         ...(delayOverrides || {}),
       });
       return res.status(201).json({ ok: true, schedule });
@@ -1836,7 +1901,7 @@ export function createApp({
       if (!gateway.isConnected()) {
         return res.status(503).json({ error: 'WhatsApp is not connected yet.' });
       }
-      const result = await scheduler.triggerNow(req.params.id);
+      const result = (await canUseSchedule(req)) ? await scheduler.triggerNow(req.params.id) : null;
       if (!result) {
         return res.status(404).json({ error: 'Schedule not found.' });
       }
@@ -1848,7 +1913,7 @@ export function createApp({
 
   app.delete('/api/schedules/:id', requireApiKey, async (req, res, next) => {
     try {
-      const removed = await scheduler.remove(req.params.id);
+      const removed = (await canUseSchedule(req)) && await scheduler.remove(req.params.id);
       if (!removed) {
         return res.status(404).json({ error: 'Schedule not found.' });
       }
@@ -1858,7 +1923,7 @@ export function createApp({
     }
   });
 
-  app.post('/api/pair-code', requireApiKey, async (req, res, next) => {
+  app.post('/api/pair-code', requireApiKey, blockOperators, async (req, res, next) => {
     try {
       if (!pairCodeLimiter.consume(req.ip)) {
         return res.status(429).json({ error: 'Too many pairing code requests. Please wait 1 minute.' });
@@ -1895,7 +1960,7 @@ export function createApp({
     }
   });
 
-  app.post('/api/logout', requireApiKey, async (_req, res, next) => {
+  app.post('/api/logout', requireApiKey, blockOperators, async (_req, res, next) => {
     try {
       await gateway.logout();
       return res.json({ ok: true, message: 'WhatsApp session cleared. Restart or reconnect to scan a new QR.' });
@@ -1918,7 +1983,7 @@ export function createApp({
     });
   });
 
-  app.post('/api/update/check', requireApiKey, async (_req, res, next) => {
+  app.post('/api/update/check', requireApiKey, blockOperators, async (_req, res, next) => {
     try {
       const result = await checkUpdatesFn({
         currentVersion: pkgMeta.version,
@@ -1932,7 +1997,7 @@ export function createApp({
     }
   });
 
-  app.post('/api/update/apply', requireApiKey, async (_req, res, next) => {
+  app.post('/api/update/apply', requireApiKey, blockOperators, async (_req, res, next) => {
     try {
       const status = await checkUpdatesFn({
         currentVersion: pkgMeta.version,

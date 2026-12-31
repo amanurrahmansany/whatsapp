@@ -82,14 +82,12 @@ test('WhatsAppGateway handles QR generation, open connection, sendText, and webh
   const gateway = new WhatsAppGateway({
     authDir,
     webhookUrl: 'http://127.0.0.1:9999/hook',
-    printTerminalQr: false,
     socketFactory: () => fakeSock,
     authStateFactory: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
     fetchVersionFn: async () => ({ version: [2, 3000, 1] }),
     qrModule: {
       toDataURL: async (qr) => `data:image/png;base64,${Buffer.from(qr).toString('base64')}`,
       toBuffer: async (qr) => Buffer.from(qr),
-      toString: async () => 'QR-ASCII',
     },
     fetchFn: async (url, opts) => {
       webhookCalls.push({ url, body: JSON.parse(opts.body) });
@@ -273,7 +271,6 @@ test('WhatsAppGateway syncs labels/lists, merges communities, and clears lists o
   const gateway = new WhatsAppGateway({
     authDir,
     listsFile,
-    printTerminalQr: false,
     socketFactory: () => fakeSock,
     authStateFactory: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
     fetchVersionFn: async () => ({ version: [2, 3000, 1] }),
@@ -326,7 +323,6 @@ test('WhatsAppGateway enables full history sync, unwraps ephemeral/deviceSent/ca
   const gateway = new WhatsAppGateway({
     authDir,
     chatHistoryFile: path.join(authDir, 'chat-history.json'),
-    printTerminalQr: false,
     socketFactory: (opts) => {
       capturedSocketOpts = opts;
       return fakeSock;
@@ -615,7 +611,6 @@ test('WhatsAppGateway enables full history sync, unwraps ephemeral/deviceSent/ca
     const gw2 = new WhatsAppGateway({
       authDir,
       chatHistoryFile: path.join(authDir, 'chat-history.json'),
-      printTerminalQr: false,
       socketFactory: () => fakeSock,
       authStateFactory: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
       fetchVersionFn: async () => ({ version: [2, 3000, 1] }),

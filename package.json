@@ -1,5 +1,5 @@
 {
-  "name": "rabopnik-whatsapp-gateway",
+  "name": "whatsapp-gateway",
   "version": "1.2.17",
   "description": "Self-hosted free WhatsApp HTTP REST API gateway and automation studio.",
   "type": "module",
