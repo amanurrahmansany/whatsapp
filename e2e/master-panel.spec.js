@@ -10,7 +10,7 @@ import { loadConfig } from '../src/config.js';
 import { MessageLog } from '../src/message-log.js';
 import { TemplateStore } from '../src/templates.js';
 import { createApp } from '../src/server.js';
-import { totpCode } from '../src/totp.js';
+import { totpCode, totpStep } from '../src/totp.js';
 
 const noWhatsApp = () => ({
   start: async () => {},
@@ -170,6 +170,36 @@ test('the master manages broadcasts and schedules of every admin and assigns ope
     await expect(operatorPage.locator('.template-card')).toContainText('Bill reminder');
     await expect(operatorPage.locator('#tab-templates').getByRole('button')).toHaveCount(0);
     await context.close();
+
+    // The master lets rahim add operators. rahim then manages those, and nobody else.
+    await expect(row('karim').getByRole('switch')).toHaveCount(0);
+    await row('rahim').getByRole('switch').click();
+    await expect(page.locator('#usersMsg')).toHaveText('Saved.');
+    await expect(row('rahim').getByRole('switch')).toBeChecked();
+    expect(await page.locator('#tab-users .table-wrap').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'master-switch.png') });
+    const adminContext = await page.context().browser().newContext();
+    const again = await auth.login({ username: 'rahim', password: 'brand-new-password', ip: 'test' });
+    const secret = auth.users.find((u) => u.username === 'rahim').totpSecret;
+    const adminSession = await auth.verify({ ticket: again.ticket, code: totpCode(secret, totpStep() + 1), ip: 'test' });
+    await adminContext.addCookies([{ name: 'rabopnik_session', value: adminSession.token, url }]);
+    const adminPage = await adminContext.newPage();
+    adminPage.on('dialog', (dialog) => dialog.accept());
+    await adminPage.goto(url);
+    await adminPage.locator('.nav-btn[data-tab="users"]').click();
+    await expect(adminPage.locator('#usersTitle')).toHaveText('Operators');
+    const rows = adminPage.locator('#userRows tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole('button')).toHaveText(['Reset password', 'Delete']);
+    await expect(adminPage.locator('#newUserRole')).toBeHidden();
+    await adminPage.locator('#newUserName').fill('sumon');
+    await adminPage.locator('#newUserPassword').fill('sumon-password');
+    await adminPage.locator('#addUserBtn').click();
+    await expect(rows).toHaveCount(2);
+    if (process.env.SHOT_DIR) await adminPage.screenshot({ path: path.join(process.env.SHOT_DIR, 'admin-operators.png') });
+    await rows.filter({ hasText: 'sumon' }).getByRole('button', { name: 'Delete' }).click();
+    await expect(rows).toHaveCount(1);
+    await adminContext.close();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => window.switchTab('master'));

@@ -133,33 +133,45 @@ export function createAuthRouter({ auth, audit, accounts = null, templates = nul
 
   const targetName = (id) => auth.listUsers().find((u) => u.id === id)?.username || id;
 
-  router.get('/users', requireMaster, (_req, res) => {
-    res.json({ users: auth.listUsers().map((user) => ({ ...user, whatsapp: user.role === 'operator' ? null : accounts?.describe(user.id) ?? null })) });
+  /** The master manages everybody, an admin with the right to do so only their own operators. */
+  const requireUserManager = (req, res, next) => requireSession(req, res, (err) => {
+    if (err) return next(err);
+    if (!req.user.canAddOperators) return res.status(403).json({ error: 'You cannot manage users.' });
+    return next();
+  });
+  const managerId = (req) => (req.user.role === 'master' ? null : req.user.id);
+
+  router.get('/users', requireUserManager, (req, res) => {
+    const manager = managerId(req);
+    const users = auth.listUsers().filter((user) => !manager || user.adminId === manager);
+    res.json({ users: users.map((user) => ({ ...user, whatsapp: user.role === 'operator' ? null : accounts?.describe(user.id) ?? null })) });
   });
 
-  router.post('/users', requireMaster, handle(async (req, res) => {
-    const { username, password, role, adminId } = req.body || {};
+  router.post('/users', requireUserManager, handle(async (req, res) => {
+    const manager = managerId(req);
+    const { username, password, role, adminId = manager } = req.body || {};
     res.locals.audit = { action: 'User created', detail: `${username} (${role}${adminId ? ` for ${targetName(adminId)}` : ''})` };
-    res.status(201).json({ user: await auth.createUser({ username, password, role, adminId }) });
+    res.status(201).json({ user: await auth.createUser({ username, password, role, adminId, managerId: manager }) });
   }));
 
   router.put('/users/:id', requireMaster, handle(async (req, res) => {
-    const { role, adminId, disabled } = req.body || {};
+    const { role, adminId, disabled, canAddOperators } = req.body || {};
     const changes = [
       role !== undefined && `role: ${role}`,
       adminId && `works for: ${targetName(adminId)}`,
       disabled !== undefined && (disabled ? 'disabled' : 'enabled'),
+      canAddOperators !== undefined && `can add operators: ${canAddOperators ? 'yes' : 'no'}`,
     ].filter(Boolean).join(', ');
     res.locals.audit = { action: 'User updated', detail: `${targetName(req.params.id)} (${changes})` };
-    const user = await auth.updateUser(req.params.id, { role, adminId, disabled });
+    const user = await auth.updateUser(req.params.id, { role, adminId, disabled, canAddOperators });
     if (user.disabled || user.role === 'operator') await accounts?.close(user.id);
     else await accounts?.startLinked(user.id);
     res.json({ user });
   }));
 
-  router.post('/users/:id/password', requireMaster, handle(async (req, res) => {
+  router.post('/users/:id/password', requireUserManager, handle(async (req, res) => {
     res.locals.audit = { action: 'User password reset', detail: targetName(req.params.id) };
-    res.json({ user: await auth.setPassword(req.params.id, req.body?.password) });
+    res.json({ user: await auth.setPassword(req.params.id, req.body?.password, { managerId: managerId(req) }) });
   }));
 
   router.post('/users/:id/reset-2fa', requireMaster, handle(async (req, res) => {
@@ -167,9 +179,9 @@ export function createAuthRouter({ auth, audit, accounts = null, templates = nul
     res.json({ user: await auth.resetTwoFactor(req.params.id) });
   }));
 
-  router.delete('/users/:id', requireMaster, handle(async (req, res) => {
+  router.delete('/users/:id', requireUserManager, handle(async (req, res) => {
     res.locals.audit = { action: 'User deleted', detail: targetName(req.params.id) };
-    const user = await auth.deleteUser(req.params.id);
+    const user = await auth.deleteUser(req.params.id, { managerId: managerId(req) });
     templates?.removeAccount(user.id);
     await accounts?.close(user.id, { erase: true });
     res.json({ user });

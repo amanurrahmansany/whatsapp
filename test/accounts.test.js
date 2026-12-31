@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { AccountManager } from '../src/accounts.js';
 import { AppDb } from '../src/app-db.js';
+import { AuditLog } from '../src/audit.js';
 import { AuthService } from '../src/auth.js';
 import { loadConfig } from '../src/config.js';
 import { MessageLog } from '../src/message-log.js';
@@ -121,7 +122,7 @@ async function setUp() {
       },
     });
     await accounts.start();
-    const app = createApp({ accounts, config, auth, messageLog, templates: new TemplateStore({ db }) });
+    const app = createApp({ accounts, config, auth, audit: new AuditLog({ db }), messageLog, templates: new TemplateStore({ db }) });
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const call = async (method, url, body, headers) => {
@@ -453,6 +454,75 @@ test('templates belong to one admin; operators only read them and the master cha
 
     await master('DELETE', `/api/users/${rahim.id}`);
     assert.deepEqual(await names(master), [], 'templates go with their admin');
+  } finally {
+    await cleanUp();
+  }
+});
+
+test('an admin manages only their own operators, and only while the master allows it', async () => {
+  const { boot, cleanUp } = await setUp();
+  const { auth, call, signIn } = await boot();
+  try {
+    const master = await signIn(await auth.setup({ username: 'master', password: 'master-password' }));
+    const password = 'some-password';
+    const enter = async (username) => signIn(await auth.login({ username, password, ip: 'test' }));
+    const ids = {};
+    for (const username of ['rahim', 'karim']) ids[username] = (await auth.createUser({ username, password, role: 'admin' })).id;
+    ids.other = (await auth.createUser({ username: 'other', password, role: 'operator', adminId: ids.karim })).id;
+    const rahim = await enter('rahim');
+    const newOperator = (username, extra) => ({ username, password, role: 'operator', ...extra });
+    const allow = (id, canAddOperators) => master('PUT', `/api/users/${id}`, { canAddOperators });
+
+    // Off to begin with, and only the master can switch it on.
+    assert.equal((await rahim('GET', '/api/auth/me')).json.user.canAddOperators, false);
+    assert.equal((await rahim('GET', '/api/users')).status, 403);
+    assert.equal((await rahim('POST', '/api/users', newOperator('early'))).status, 403);
+    assert.equal((await rahim('PUT', `/api/users/${ids.rahim}`, { canAddOperators: true })).status, 403);
+    assert.equal((await allow(ids.rahim, 'yes')).status, 400);
+    assert.equal((await allow(ids.other, true)).status, 400);
+    assert.equal((await allow(ids.rahim, true)).status, 200);
+
+    // The session stays, and the right is there at once.
+    const created = await rahim('POST', '/api/users', newOperator('helper'));
+    assert.equal(created.status, 201);
+    ids.helper = created.json.user.id;
+    assert.equal(created.json.user.adminId, ids.rahim);
+    assert.deepEqual((await rahim('GET', '/api/users')).json.users.map((u) => u.username), ['helper']);
+
+    assert.equal((await rahim('POST', '/api/users', newOperator('spy', { adminId: ids.karim }))).status, 403);
+    assert.equal((await rahim('POST', '/api/users', newOperator('boss', { role: 'admin' }))).status, 403);
+    const masterId = auth.listUsers()[0].id;
+    for (const id of [ids.other, ids.karim, ids.rahim, masterId]) {
+      assert.equal((await rahim('POST', `/api/users/${id}/password`, { password: 'stolen-password' })).status, 404);
+      assert.equal((await rahim('DELETE', `/api/users/${id}`)).status, 404);
+    }
+    assert.equal((await rahim('PUT', `/api/users/${ids.helper}`, { role: 'admin' })).status, 403);
+    assert.equal((await rahim('POST', `/api/users/${ids.helper}/reset-2fa`)).status, 403);
+    assert.equal((await rahim('GET', '/api/audit')).status, 403);
+    assert.equal((await call('GET', '/api/users', undefined, { 'x-api-key': 'script-key' })).status, 403);
+
+    const helper = await enter('helper');
+    assert.equal((await helper('GET', '/api/users')).status, 403);
+    assert.equal((await rahim('POST', `/api/users/${ids.helper}/password`, { password: 'another-password' })).status, 200);
+    assert.equal((await helper('GET', '/api/auth/me')).status, 401, 'a new password signs the operator out');
+
+    // Switched off again: the operator stays, the admin manages nobody.
+    assert.equal((await allow(ids.rahim, false)).status, 200);
+    assert.equal((await rahim('DELETE', `/api/users/${ids.helper}`)).status, 403);
+    assert.ok(auth.listUsers().some((u) => u.id === ids.helper));
+    await assert.rejects(auth.deleteUser(ids.helper, { managerId: ids.rahim }), { statusCode: 403 });
+    await allow(ids.rahim, true);
+    assert.equal((await rahim('DELETE', `/api/users/${ids.helper}`)).status, 200);
+
+    // Somebody who was an operator in between starts without the right.
+    await master('PUT', `/api/users/${ids.rahim}`, { role: 'operator', adminId: ids.karim });
+    await master('PUT', `/api/users/${ids.rahim}`, { role: 'admin' });
+    assert.equal(auth.listUsers().find((u) => u.id === ids.rahim).canAddOperators, false);
+
+    const log = (await master('GET', '/api/audit?limit=200')).json.entries;
+    assert.ok(log.some((e) => e.actor === 'rahim' && e.action === 'User created' && e.detail === 'helper (operator for rahim)' && e.ok));
+    assert.ok(log.some((e) => e.actor === 'rahim' && e.action === 'User deleted' && e.detail === 'helper' && e.ok));
+    assert.ok(log.some((e) => e.actor === 'master' && e.detail === 'rahim (can add operators: yes)'));
   } finally {
     await cleanUp();
   }

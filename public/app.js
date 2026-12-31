@@ -310,7 +310,7 @@ function switchTab(tabId) {
   if (tabId === 'master') void loadMasterPanel();
   if (tabId === 'sentlog') void loadSentLog(0);
   if (tabId === 'audit') void loadAuditLog(0);
-  if (tabId === 'users' && currentUser?.role === 'master') void loadUsers();
+  if (tabId === 'users') void showUsers();
   if (tabId === 'connection') {
     const qBanner = document.getElementById('quickQrBanner');
     if (qBanner) qBanner.classList.add('hidden');
@@ -6046,6 +6046,7 @@ async function loadCurrentUser() {
   document.getElementById('navAdminHeading').textContent = isMaster ? 'Master' : 'Account';
   document.querySelectorAll('.admin-only').forEach((el) => el.classList.toggle('hidden', !isAdmin));
   document.querySelectorAll('.master-only').forEach((el) => el.classList.toggle('hidden', !isMaster));
+  showUserManagement();
   if (isMaster) {
     // The reports of the master cover every admin, without their chats.
     for (const option of [...document.getElementById('sentSource').options]) {
@@ -6157,7 +6158,41 @@ function moveAuditPage(direction) {
   void loadAuditLog(Math.max(0, auditOffset + direction * AUDIT_PAGE_SIZE));
 }
 
+/** The master manages everybody. An admin the master allowed it to manages their own operators. */
+function showUserManagement() {
+  const isMaster = currentUser?.role === 'master';
+  document.querySelectorAll('.user-manager-only').forEach((el) => el.classList.toggle('hidden', !currentUser?.canAddOperators));
+  const ownOperators = Boolean(currentUser?.canAddOperators) && !isMaster;
+  document.getElementById('usersTitle').textContent = ownOperators ? 'Operators' : 'Users';
+  document.getElementById('addUserTitle').textContent = ownOperators ? 'Add operator' : 'Add user';
+  document.getElementById('addUserBtn').textContent = ownOperators ? 'Add operator' : 'Add user';
+}
+
+async function showUsers() {
+  try {
+    // The master may have changed what this admin is allowed to do.
+    currentUser = (await apiJson('/api/auth/me')).user;
+  } catch (err) {
+    document.getElementById('usersMsg').textContent = err.message;
+    return;
+  }
+  showUserManagement();
+  if (currentUser.canAddOperators) await loadUsers();
+}
+
+async function setCanAddOperators(user, allowed) {
+  const msg = document.getElementById('usersMsg');
+  try {
+    await apiJson('/api/users/' + encodeURIComponent(user.id), 'PUT', { canAddOperators: allowed });
+    msg.textContent = 'Saved.';
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+  await loadUsers();
+}
+
 async function loadUsers() {
+  const isMaster = currentUser?.role === 'master';
   const tbody = document.getElementById('userRows');
   let users;
   try {
@@ -6176,8 +6211,26 @@ async function loadUsers() {
     addStatusPill(addCell(row, ''), user.twoFactor ? 'On' : 'Not set up', user.twoFactor ? 'status-sent' : 'status-queued');
     addStatusPill(addCell(row, ''), user.disabled ? 'Disabled' : 'Active', user.disabled ? 'status-failed' : 'status-sent');
     const phone = user.whatsapp;
-    if (user.role === 'operator') addCell(row, users.find((u) => u.id === user.adminId)?.username || 'Nobody yet');
+    if (!isMaster) {
+      // Only their own operators are listed, so there is nothing to tell apart.
+    } else if (user.role === 'operator') addCell(row, users.find((u) => u.id === user.adminId)?.username || 'Nobody yet');
     else addStatusPill(addCell(row, ''), phone?.connected ? phone.number || 'Connected' : 'Not connected', phone?.connected ? 'status-sent' : 'status-queued');
+    if (isMaster) {
+      const cell = addCell(row, user.role === 'admin' ? '' : '–');
+      if (user.role === 'admin') {
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'switch';
+        box.checked = user.canAddOperators;
+        box.setAttribute('role', 'switch');
+        box.setAttribute('aria-label', user.username + ' can add operators');
+        box.addEventListener('change', () => {
+          box.disabled = true;
+          void setCanAddOperators(user, box.checked);
+        });
+        cell.appendChild(box);
+      }
+    }
     addCell(row, user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : '–', 'muted nowrap');
 
     const actions = addCell(row, '', 'table-actions');
@@ -6191,14 +6244,14 @@ async function loadUsers() {
     };
     const path = '/api/users/' + encodeURIComponent(user.id);
     if (user.id !== currentUser?.id) {
-      addAction('Change role', 'secondary', () => openRoleDialog(user));
+      if (isMaster) addAction('Change role', 'secondary', () => openRoleDialog(user));
       addAction('Reset password', 'secondary', () => openPasswordDialog(user));
     }
-    if (user.twoFactor) {
+    if (isMaster && user.twoFactor) {
       addAction('Reset 2FA', 'secondary', () => runUserAction(path + '/reset-2fa', 'POST', {}, 'Reset 2FA for ' + user.username + '? They will be signed out and must scan a new QR code.'));
     }
     if (user.id !== currentUser?.id) {
-      addAction(user.disabled ? 'Enable' : 'Disable', 'secondary', () => runUserAction(path, 'PUT', { disabled: !user.disabled }, user.disabled ? 'Enable ' + user.username + '?' : 'Disable ' + user.username + (user.role === 'operator' ? '?' : '? Their waiting messages and schedules stop until you enable them again. Their operators cannot work either.')));
+      if (isMaster) addAction(user.disabled ? 'Enable' : 'Disable', 'secondary', () => runUserAction(path, 'PUT', { disabled: !user.disabled }, user.disabled ? 'Enable ' + user.username + '?' : 'Disable ' + user.username + (user.role === 'operator' ? '?' : '? Their waiting messages and schedules stop until you enable them again. Their operators cannot work either.')));
       addAction('Delete', 'danger', () => runUserAction(path, 'DELETE', undefined, 'Delete ' + user.username + (user.role === 'operator' ? '?' : '? Their WhatsApp is unlinked, and their chats, queue, schedules and notes are deleted. Their operators need another admin.')));
     }
     tbody.appendChild(row);
@@ -6271,12 +6324,14 @@ async function createUser(event) {
   event.preventDefault();
   const form = event.target;
   const msg = document.getElementById('usersMsg');
+  const role = currentUser.role === 'master' ? form.elements.role.value : 'operator';
+  const adminId = currentUser.role === 'master' ? form.elements.adminId.value : currentUser.id;
   try {
     const { user } = await apiJson('/api/users', 'POST', {
       username: form.elements.username.value,
       password: form.elements.password.value,
-      role: form.elements.role.value,
-      ...(form.elements.role.value === 'operator' ? { adminId: form.elements.adminId.value } : {}),
+      role,
+      ...(role === 'operator' ? { adminId } : {}),
     });
     form.reset();
     updateNewUserAdmin();

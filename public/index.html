@@ -892,20 +892,20 @@
       <!-- TAB 7: USERS (ADMIN) -->
       <section id="tab-users" class="tab-section hidden">
         <header class="wa-panel-header">
-          <h2>Users</h2>
+          <h2 id="usersTitle">Users</h2>
           <span class="msg" id="usersMsg" role="status" style="margin-top:0;"></span>
         </header>
         <div class="wa-panel-scroll">
-          <div class="card master-only hidden">
+          <div class="card user-manager-only hidden">
             <div class="table-wrap">
               <table class="data-table">
-                <thead><tr><th>Username</th><th>Role</th><th>2FA</th><th>Status</th><th>WhatsApp / works for</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th>Username</th><th>Role</th><th>2FA</th><th>Status</th><th class="master-only hidden">WhatsApp / works for</th><th class="master-only hidden">Can add operators</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody id="userRows"></tbody>
               </table>
             </div>
           </div>
-          <div class="card master-only hidden">
-            <div class="card-header"><h3>Add user</h3></div>
+          <div class="card user-manager-only hidden">
+            <div class="card-header"><h3 id="addUserTitle">Add user</h3></div>
             <form class="user-form" onsubmit="createUser(event)">
               <div>
                 <label for="newUserName">Username</label>
@@ -915,7 +915,7 @@
                 <label for="newUserPassword">Password (at least 10 characters)</label>
                 <input id="newUserPassword" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required />
               </div>
-              <div>
+              <div class="master-only hidden">
                 <label for="newUserRole">Role</label>
                 <select id="newUserRole" name="role" onchange="updateNewUserAdmin()">
                   <option value="admin">Admin</option>
@@ -926,7 +926,7 @@
                 <label for="newUserAdmin">Works for</label>
                 <select id="newUserAdmin" name="adminId"></select>
               </div>
-              <button type="submit" class="green">Add user</button>
+              <button type="submit" class="green" id="addUserBtn">Add user</button>
             </form>
           </div>
           <div class="card">

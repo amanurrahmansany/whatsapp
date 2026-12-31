@@ -15,8 +15,8 @@ const MAX_FAILURES_PER_IP = 30;
 const RECOVERY_CODE_COUNT = 8;
 
 /**
- * - `master`: the first account. The only one that manages users. There is always exactly one.
- * - `admin`: has a WhatsApp account of their own.
+ * - `master`: the first account. Manages all users. There is always exactly one.
+ * - `admin`: has a WhatsApp account of their own. The master can let them manage their own operators (`canAddOperators`).
  * - `operator`: works with the WhatsApp account of one admin (`adminId`).
  */
 export const ASSIGNABLE_ROLES = ['admin', 'operator'];
@@ -79,6 +79,14 @@ function checkAdminId(users, adminId) {
   return adminId;
 }
 
+/** Without the right from the master an admin manages nobody, and with it only their own operators. */
+function checkOperatorManager(users, managerId) {
+  const manager = users.find((u) => u.id === managerId);
+  if (manager?.role !== 'admin' || manager.disabled || !manager.canAddOperators) {
+    throw httpError(403, 'The master has not allowed you to manage operators.');
+  }
+}
+
 /** Operators whose admin is gone wait until the master gives them another one. */
 function releaseOperators(users, adminId) {
   const operators = users.filter((u) => u.adminId === adminId);
@@ -101,6 +109,7 @@ function publicUser(user) {
     username: user.username,
     role: user.role,
     adminId: user.role === 'operator' ? user.adminId || null : null,
+    canAddOperators: user.role === 'master' || (user.role === 'admin' && Boolean(user.canAddOperators)),
     disabled: Boolean(user.disabled),
     twoFactor: Boolean(user.totpSecret),
     recoveryCodesLeft: user.recoveryCodes?.length || 0,
@@ -392,20 +401,26 @@ export class AuthService {
     };
   }
 
-  #change(id, apply) {
+  /** `managerId` is the admin who makes the change; without it the master does. */
+  #change(id, apply, managerId = null) {
     return this.#update((users) => {
+      if (managerId) checkOperatorManager(users, managerId);
       const user = users.find((u) => u.id === id);
-      if (!user) throw httpError(404, 'User not found.');
+      if (!user || (managerId && (user.role !== 'operator' || user.adminId !== managerId))) throw httpError(404, 'User not found.');
       apply(user, users);
       return publicUser(user);
     });
   }
 
-  async createUser({ username, password, role, adminId }) {
+  async createUser({ username, password, role, adminId, managerId = null }) {
     const name = normalizeUsername(username);
     checkRole(role);
     const passwordHash = await hashPassword(checkPassword(password));
     return this.#update((users) => {
+      if (managerId) {
+        checkOperatorManager(users, managerId);
+        if (role !== 'operator' || adminId !== managerId) throw httpError(403, 'You can only add your own operators.');
+      }
       if (users.some((u) => u.username === name)) throw httpError(409, 'That username is already taken.');
       const user = this.#newUser(name, passwordHash, role);
       if (role === 'operator') user.adminId = checkAdminId(users, adminId);
@@ -414,10 +429,13 @@ export class AuthService {
     });
   }
 
-  async updateUser(id, { role, adminId, disabled }) {
+  async updateUser(id, { role, adminId, disabled, canAddOperators }) {
     if (role !== undefined) checkRole(role);
     if (disabled !== undefined && typeof disabled !== 'boolean') {
       throw httpError(400, 'Field "disabled" must be true or false.');
+    }
+    if (canAddOperators !== undefined && typeof canAddOperators !== 'boolean') {
+      throw httpError(400, 'Field "canAddOperators" must be true or false.');
     }
     let released = [];
     const user = await this.#change(id, (u, users) => {
@@ -425,9 +443,12 @@ export class AuthService {
       if (role !== undefined) u.role = role;
       if (u.role === 'operator') {
         if (role !== undefined || adminId !== undefined) u.adminId = checkAdminId(users, adminId);
+        if (canAddOperators) throw httpError(400, 'Only an admin can manage operators.');
+        delete u.canAddOperators;
         released = releaseOperators(users, id);
       } else {
         delete u.adminId;
+        if (canAddOperators !== undefined) u.canAddOperators = canAddOperators;
       }
       if (disabled !== undefined) u.disabled = disabled;
     });
@@ -437,11 +458,11 @@ export class AuthService {
     return user;
   }
 
-  async setPassword(id, password, { keepToken = null } = {}) {
+  async setPassword(id, password, { keepToken = null, managerId = null } = {}) {
     const passwordHash = await hashPassword(checkPassword(password));
     const user = await this.#change(id, (u) => {
       u.passwordHash = passwordHash;
-    });
+    }, managerId);
     this.#endSessions(id, keepToken);
     return user;
   }
@@ -469,13 +490,13 @@ export class AuthService {
     return user;
   }
 
-  async deleteUser(id) {
+  async deleteUser(id, { managerId = null } = {}) {
     let released = [];
     const user = await this.#change(id, (u, users) => {
       if (u.role === 'master') throw httpError(409, 'The master account cannot be deleted.');
       users.splice(users.indexOf(u), 1);
       released = releaseOperators(users, id);
-    });
+    }, managerId);
     for (const userId of [id, ...released]) this.#endSessions(userId);
     return user;
   }
